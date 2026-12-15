@@ -1,10 +1,15 @@
 """
-ui_charts.py — графики matplotlib, встроенные в PyQt6, в стиле «жидкого стекла».
+ui_charts.py — графики matplotlib, встроенные в PyQt6, в теме «графит · янтарь · бронза».
 
-Фигура, оси и сам Qt-холст полностью прозрачные: график лежит прямо на
-стеклянной карточке. Линии со свечением (glow), заливка — мягкий градиент.
+Быстрая отрисовка:
+  • фигура, оси и Qt-холст НЕПРОЗРАЧНЫЕ, точно в цвет карточки (styles.CARD) —
+    Qt не перерисовывает родителя под графиком;
+  • подсказка при наведении рисуется через blitting: фон графика один раз копируется
+    (copy_from_bbox), а при движении мыши восстанавливается (restore_region) и поверх
+    дорисовываются только линия, точка и плашка. Полная перерисовка графика — только
+    при смене данных или размера. Движения мыши дополнительно прореживаются (~30 мс).
 
-* ChartCanvas     — базовый прозрачный холст, едва заметные оси, сообщение «нет данных»;
+* ChartCanvas     — базовый холст: цвет карточки, тонкие оси, сообщение «нет данных», blitting;
 * HoverTooltip    — подсказка при наведении (дата и значение ближайшей точки);
 * ValueChart      — накопительная стоимость портфеля + линия «вложено»;
 * PriceChart      — курс монеты: цвет по итогу периода, средняя цена и линии алертов;
@@ -22,15 +27,13 @@ from datetime import date, datetime
 from typing import Callable
 
 import matplotlib
-import numpy as np
 from matplotlib import dates as mdates
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-from matplotlib.colors import to_rgb
 from matplotlib.figure import Figure
 from matplotlib.patches import Wedge
 from matplotlib.ticker import FuncFormatter, MaxNLocator
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QPalette
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 import analytics as A
@@ -50,13 +53,13 @@ matplotlib.rcParams.update({
     "ytick.color": styles.TEXT_MUTED,
 })
 
-# Цвета «на стекле» (RGBA для matplotlib)
-FAINT = (1.0, 1.0, 1.0, styles.GRID_ALPHA)      # сетка и ось: белый 8%
-CROSSHAIR = (1.0, 1.0, 1.0, 0.28)               # вертикаль подсказки
-GLASS_DARK = "#0B1120"                          # обводка точек — «вырез» в стекле
-TIP_BOX = {"boxstyle": "round,pad=0.6", "fc": (0.06, 0.09, 0.16, 0.92), "ec": (1.0, 1.0, 1.0, 0.18),
-           "linewidth": 0.8}
-LABEL_BOX = {"boxstyle": "round,pad=0.28", "fc": (0.04, 0.06, 0.12, 0.72), "ec": "none"}
+# Цвета графиков (все — сплошные, на фоне карточки styles.CARD)
+FAINT = styles.GRID                 # тёплая едва заметная сетка и ось
+CROSSHAIR = "#5C554C"               # вертикаль подсказки
+DOT_EDGE = styles.CARD              # обводка точек — «вырез» в цвет карточки
+TIP_BOX = {"boxstyle": "round,pad=0.6", "fc": styles.CARD_ALT, "ec": styles.BORDER_STRONG, "linewidth": 0.8}
+LABEL_BOX = {"boxstyle": "round,pad=0.28", "fc": styles.CARD, "ec": "none", "alpha": 0.88}
+HOVER_INTERVAL_MS = 30              # не чаще ~33 обновлений подсказки в секунду
 
 RU_MONTHS = ("янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек")
 
@@ -118,8 +121,8 @@ def _month_label(x: float, _pos: int | None = None) -> str:
 
 
 def style_axes(ax) -> None:
-    """Прозрачные оси: только нижняя граница и горизонтальная сетка — белые 8%, без засечек."""
-    ax.set_facecolor("none")
+    """Оси в цвет карточки: только нижняя граница и горизонтальная тёплая сетка, без засечек."""
+    ax.set_facecolor(styles.CARD)
     for side in ("top", "right", "left"):
         ax.spines[side].set_visible(False)
     ax.spines["bottom"].set_color(FAINT)
@@ -130,57 +133,52 @@ def style_axes(ax) -> None:
 
 def glow_line(ax, xs, ys, color: str, *, linewidth: float = 2.0, label: str | None = None):
     """
-    Линия со свечением: основная кривая + под ней та же кривая шире и полупрозрачнее
-    (linewidth 6, alpha 0.14) и совсем мягкий внешний ореол. Основная линия добавляется
-    первой — ax.get_lines()[0] остаётся самой кривой.
+    Линия с мягким ореолом: основная кривая + под ней та же кривая шире и полупрозрачнее.
+    Рисуется только при полной перерисовке (смена данных/размера), не при наведении мыши.
+    Основная линия добавляется первой — ax.get_lines()[0] остаётся самой кривой.
     """
     (line,) = ax.plot(xs, ys, color=color, linewidth=linewidth, label=label,
                       solid_capstyle="round", solid_joinstyle="round", zorder=3)
-    ax.plot(xs, ys, color=color, linewidth=6, alpha=0.14, solid_capstyle="round", zorder=2.6)
-    ax.plot(xs, ys, color=color, linewidth=12, alpha=0.05, solid_capstyle="round", zorder=2.5)
+    ax.plot(xs, ys, color=color, linewidth=5, alpha=0.12, solid_capstyle="round", zorder=2.6)
     return line
 
 
-def gradient_fill(ax, xs, ys, color: str, base: float, *, alpha_top: float = 0.30) -> None:
+def gradient_fill(ax, xs, ys, color: str, base: float, *, alpha_top: float = 0.24) -> None:
     """
-    Плавная заливка под кривой: вертикальный градиент цвета линии (alpha_top → 0),
-    обрезанный по форме области под графиком.
+    Мягкая полупрозрачная заливка под кривой — один полигон fill_between.
+    Раньше здесь была картинка-градиент через imshow с обрезкой по контуру:
+    ≈30 мс на каждую перерисовку графика, а на глаз разница минимальна.
     """
-    area = ax.fill_between(xs, ys, base, color=color, alpha=0.0, linewidth=0)
-    xnum = mdates.date2num(xs) if not isinstance(xs[0], (int, float)) else xs
-    top = max(ys)
-    rgb = to_rgb(color)
-    ramp = np.zeros((256, 1, 4))
-    ramp[:, 0, :3] = rgb
-    ramp[:, 0, 3] = np.linspace(0.0, alpha_top, 256) ** 1.35 / alpha_top ** 0.35  # мягче у основания
-    image = ax.imshow(ramp, extent=(float(xnum[0]), float(xnum[-1]), base, top), origin="lower",
-                      aspect="auto", interpolation="bicubic", zorder=1.5)
-    image.set_clip_path(area.get_paths()[0], transform=ax.transData)
+    ax.fill_between(xs, ys, base, color=color, alpha=alpha_top * 0.55, linewidth=0, zorder=1.5)
 
 
 def end_dot(ax, x, y, color: str) -> None:
     """Последняя точка: светящийся ореол + яркая точка."""
     # clip_on=False — точка на правом краю оси не обрезается пополам
     ax.scatter([x], [y], s=150, color=color, alpha=0.16, linewidth=0, zorder=4, clip_on=False)
-    ax.scatter([x], [y], s=30, color=color, edgecolor=GLASS_DARK, linewidth=1.5, zorder=5, clip_on=False)
+    ax.scatter([x], [y], s=30, color=color, edgecolor=DOT_EDGE, linewidth=1.5, zorder=5, clip_on=False)
 
 
 class HoverTooltip:
     """
     Подсказка при наведении: вертикальная линия, точка на кривой и плашка с текстом.
     Ищет ближайшую по X точку; у правого края плашка уходит влево, чтобы не обрезаться.
+    Все три элемента animated=True: обычная перерисовка их пропускает, их дорисовывает
+    ChartCanvas через blitting.
     """
 
     def __init__(self, ax, xs: list[float], ys: list[float], text_for: Callable[[int], str], color: str) -> None:
         self.ax, self.xs, self.ys, self.text_for = ax, xs, ys, text_for
+        self._index = -1
         self.vline = ax.axvline(xs[0], color=CROSSHAIR, linewidth=1, linestyle=(0, (2, 2)),
-                                visible=False, zorder=3)
-        (self.dot,) = ax.plot([], [], "o", color=color, markersize=7, markeredgecolor=GLASS_DARK,
-                              markeredgewidth=1.5, zorder=6, visible=False)
+                                visible=False, zorder=3, animated=True)
+        (self.dot,) = ax.plot([], [], "o", color=color, markersize=7, markeredgecolor=DOT_EDGE,
+                              markeredgewidth=1.5, zorder=6, visible=False, animated=True)
         self.tip = ax.annotate(
             "", xy=(0, 0), xytext=(12, 12), textcoords="offset points", fontsize=8.5, color=styles.TEXT,
-            bbox=TIP_BOX, zorder=7, visible=False,
+            bbox=TIP_BOX, zorder=7, visible=False, animated=True,
         )
+        self.artists = (self.vline, self.dot, self.tip)
 
     def move(self, event) -> bool:
         """True — нужно перерисовать холст."""
@@ -189,6 +187,9 @@ class HoverTooltip:
         i = bisect.bisect_left(self.xs, event.xdata)
         if i > 0 and (i == len(self.xs) or event.xdata - self.xs[i - 1] < self.xs[i] - event.xdata):
             i -= 1
+        if i == self._index and self.tip.get_visible():
+            return False  # мышь двигается в пределах той же точки — перерисовывать нечего
+        self._index = i
         x, y = self.xs[i], self.ys[i]
         right_side = i > len(self.xs) * 0.6
         self.vline.set_xdata([x, x])
@@ -202,6 +203,7 @@ class HoverTooltip:
         return True
 
     def hide(self) -> bool:
+        self._index = -1
         if not self.tip.get_visible():
             return False
         for artist in (self.vline, self.dot, self.tip):
@@ -211,52 +213,96 @@ class HoverTooltip:
 
 class ChartCanvas(FigureCanvasQTAgg):
     def __init__(self, parent: QWidget | None = None) -> None:
-        figure = Figure(figsize=(3, 2), dpi=100, facecolor="none", layout="constrained")
+        figure = Figure(figsize=(3, 2), dpi=100, facecolor=styles.CARD, layout="constrained")
         super().__init__(figure)
         self.setParent(parent)
-        self._make_transparent()
+        self._make_opaque()
         self.setMinimumSize(180, 160)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._hover: HoverTooltip | None = None
+        self._background = None          # снимок графика без подсказки (для blitting)
+        self._pending_motion = None      # последнее движение мыши, ждущее таймера
+        self._motion_timer = QTimer(self)
+        self._motion_timer.setSingleShot(True)
+        self._motion_timer.setInterval(HOVER_INTERVAL_MS)
+        self._motion_timer.timeout.connect(self._flush_motion)
+        self.mpl_connect("draw_event", self._on_draw)
         self.mpl_connect("motion_notify_event", self._on_motion)
         self.mpl_connect("axes_leave_event", lambda _e: self._hide_tip())
         self.mpl_connect("figure_leave_event", lambda _e: self._hide_tip())
 
-    def _make_transparent(self) -> None:
+    def _make_opaque(self) -> None:
         """
-        Прозрачный Qt-холст. matplotlib по умолчанию делает его непрозрачным:
-        WA_OpaquePaintEvent + белая палитра (её цветом paintEvent стирает фон).
-        Снимаем оба — сквозь холст видно стекло карточки.
+        Непрозрачный холст в цвет карточки: matplotlib и так ставит WA_OpaquePaintEvent,
+        а палитру (её цветом paintEvent стирает фон) делаем графитовой вместо белой.
+        Тогда Qt не перерисовывает карточку под графиком.
         """
-        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, False)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setAutoFillBackground(False)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         palette = self.palette()
         for role in (QPalette.ColorRole.Window, QPalette.ColorRole.Base):
-            palette.setColor(role, Qt.GlobalColor.transparent)
+            palette.setColor(role, QColor(styles.CARD))
         self.setPalette(palette)
-        self.setStyleSheet("background: transparent;")
 
     def reset(self) -> None:
         """Очистить фигуру перед новым рисунком."""
         self.figure.clear()
         self._hover = None
+        self._background = None
+        self._pending_motion = None
+        self._motion_timer.stop()
 
     def show_message(self, text: str) -> None:
         self.reset()
         ax = self.figure.add_subplot()
-        ax.set_facecolor("none")
+        ax.set_facecolor(styles.CARD)
         ax.axis("off")
         ax.text(0.5, 0.5, text, ha="center", va="center", color=styles.TEXT_MUTED, fontsize=10)
         self.draw_idle()
 
-    def _on_motion(self, event) -> None:
-        if self._hover is not None and self._hover.move(event):
+    # ------------------------------------------------------------- blitting
+    def _on_draw(self, _event) -> None:
+        """После полной перерисовки: запоминаем чистый фон и дорисовываем видимую подсказку."""
+        self._background = self.copy_from_bbox(self.figure.bbox)
+        if self._hover is not None and self._hover.tip.get_visible():
+            for artist in self._hover.artists:
+                self.figure.draw_artist(artist)  # без blit(): мы уже внутри перерисовки
+
+    def _blit_hover(self) -> None:
+        """Быстро: вернуть сохранённый фон и поверх нарисовать только элементы подсказки."""
+        if self._background is None or self._hover is None:
             self.draw_idle()
+            return
+        self.restore_region(self._background)
+        for artist in self._hover.artists:
+            if artist.get_visible():
+                self.figure.draw_artist(artist)
+        self.blit(self.figure.bbox)
+
+    # ---------------------------------------------------------- мышь (троттлинг)
+    def _on_motion(self, event) -> None:
+        if self._hover is None:
+            return
+        if self._motion_timer.isActive():   # недавно обновляли — обработаем последнее движение позже
+            self._pending_motion = event
+            return
+        self._apply_motion(event)
+        self._motion_timer.start()
+
+    def _flush_motion(self) -> None:
+        event, self._pending_motion = self._pending_motion, None
+        if event is not None:
+            self._apply_motion(event)
+            self._motion_timer.start()
+
+    def _apply_motion(self, event) -> None:
+        if self._hover is not None and self._hover.move(event):
+            self._blit_hover()
 
     def _hide_tip(self) -> None:
+        self._pending_motion = None
+        self._motion_timer.stop()
         if self._hover is not None and self._hover.hide():
-            self.draw_idle()
+            self._blit_hover()
 
     def wheelEvent(self, event) -> None:  # noqa: N802
         # Колесо мыши над графиком прокручивает страницу, а не «застревает» в холсте.
@@ -286,10 +332,10 @@ class ValueChart(ChartCanvas):
 
         top = max(max(values), max(basis))
         y_top = top * 1.15 if top > 0 else 1
-        line_color = "#4F93FF"  # чуть светлее акцента — ярче светится на тёмном стекле
+        line_color = styles.ACCENT  # тёплый янтарь
         glow_line(ax, days, values, line_color, linewidth=2.2, label="Стоимость")
-        gradient_fill(ax, days, values, line_color, 0, alpha_top=0.32)
-        ax.plot(days, basis, color=styles.TEXT_MUTED, linewidth=1.1, linestyle=(0, (4, 3)), label="Вложено",
+        gradient_fill(ax, days, values, line_color, 0, alpha_top=0.24)
+        ax.plot(days, basis, color=styles.BASIS, linewidth=1.3, linestyle=(0, (4, 3)), label="Вложено",
                 zorder=2.8)
         end_dot(ax, days[-1], values[-1], line_color)
 
@@ -370,7 +416,7 @@ class PriceChart(ChartCanvas):
             va = "top" if close else "bottom"
             previous = (alert["threshold"], va)
             active = bool(alert.get("is_active", 1))
-            line_color = styles.WARNING if active else styles.TEXT_DIM
+            line_color = styles.WARNING if active else styles.NEUTRAL
             sign = "≥" if alert["direction"] == "above" else "≤"
             ax.axhline(alert["threshold"], color=line_color, linewidth=1.2, linestyle=(0, (5, 3)), zorder=2)
             ax.text(0.005, alert["threshold"],
@@ -383,7 +429,7 @@ class PriceChart(ChartCanvas):
             ax.text(0.995, (0.96 - k * 0.075) if above_chart else (0.04 + k * 0.075),
                     f"{arrow} Alert {sign} {fmt_price(alert['threshold'])} — за пределами графика",
                     transform=ax.transAxes, ha="right", va="top" if above_chart else "bottom", fontsize=8,
-                    color=styles.WARNING if alert.get("is_active", 1) else styles.TEXT_DIM,
+                    color=styles.WARNING if alert.get("is_active", 1) else styles.NEUTRAL,
                     bbox=label_box, zorder=4)
 
         ax.yaxis.set_major_locator(MaxNLocator(nbins=5))
@@ -407,12 +453,11 @@ class AllocationChart(ChartCanvas):
             self.show_message("Нет открытых позиций")
             return
         ax = self.figure.add_subplot()
-        ax.set_facecolor("none")
+        ax.set_facecolor(styles.CARD)
         ax.axis("off")
         total = sum(item.value for item in items)
-        # Сегменты рисуем сами (Wedge) с настоящими прозрачными зазорами между ними:
-        # у прозрачного графика нельзя «разрезать» донут обводкой цвета фона.
-        ax.add_patch(Wedge((0, 0), 1.0, 0, 360, width=0.30, facecolor=(1, 1, 1, 0.04), linewidth=0))
+        # Сегменты — Wedge с ровными зазорами; центр и зазоры — цвет карточки.
+        ax.add_patch(Wedge((0, 0), 1.0, 0, 360, width=0.30, facecolor=styles.CARD_ALT, linewidth=0))
         angle = 90.0  # от 12 часов по часовой стрелке
         for item in items:
             span = 360.0 * item.value / total if total > 0 else 0.0
@@ -420,9 +465,9 @@ class AllocationChart(ChartCanvas):
             color = coin_color(item.coin)
             ax.add_patch(Wedge((0, 0), 1.0, angle - span + gap, angle - gap, width=0.30,
                                facecolor=color, linewidth=0, zorder=2))
-            # блик по внешней кромке сегмента — «стеклянный» объём
-            ax.add_patch(Wedge((0, 0), 1.0, angle - span + gap, angle - gap, width=0.05,
-                               facecolor=(1, 1, 1, 0.18), linewidth=0, zorder=3))
+            # тонкий тёплый блик по внешней кромке сегмента — «сатиновый» объём
+            ax.add_patch(Wedge((0, 0), 1.0, angle - span + gap, angle - gap, width=0.04,
+                               facecolor=(1.0, 0.94, 0.85, 0.14), linewidth=0, zorder=3))
             angle -= span
         ax.set_xlim(-1.08, 1.08)
         ax.set_ylim(-1.08, 1.08)

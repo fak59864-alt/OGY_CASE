@@ -43,11 +43,9 @@ from ui_common import (
     fmt_money,
     fmt_pct,
     fmt_price,
-    PRIMARY_GLOW,
-    attach_glow,
     make_card,
     make_label,
-    style_glass_table,
+    style_table,
 )
 
 log = logging.getLogger(__name__)
@@ -93,7 +91,6 @@ class PortfolioPage(BasePage):
         self.refresh_button.setToolTip("Запросить свежие курсы CoinGecko (не чаще раза в минуту)")
         self.refresh_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.refresh_button.setMinimumWidth(170)
-        attach_glow(self.refresh_button, PRIMARY_GLOW, alpha=80, blur=20)
         self.refresh_button.clicked.connect(self.refresh_requested.emit)
 
         self.header_actions.addWidget(self.export_button)
@@ -132,11 +129,11 @@ class PortfolioPage(BasePage):
     def _build_table(self) -> None:
         card = make_card()
         box = QVBoxLayout(card)
-        box.setContentsMargins(0, 14, 0, 4)
+        box.setContentsMargins(1, 14, 1, 14)  # 1px — таблица не закрывает рамку и скругления карточки
         box.setSpacing(10)
 
         head = QHBoxLayout()
-        head.setContentsMargins(18, 0, 18, 0)
+        head.setContentsMargins(17, 0, 17, 0)
         head.addWidget(make_label("Позиции", "sectionTitle"))
         self.count_label = make_label("", "muted")
         head.addWidget(self.count_label)
@@ -154,7 +151,7 @@ class PortfolioPage(BasePage):
         table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         table.setAlternatingRowColors(True)
-        style_glass_table(table)  # прозрачные строки + стеклянная подсветка строки под курсором
+        style_table(table)  # сплошной графит + подсветка строки под курсором
         table.setShowGrid(False)
         table.setWordWrap(False)
         table.setIconSize(QSize(26, 26))

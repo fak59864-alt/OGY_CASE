@@ -60,13 +60,11 @@ from ui_common import (
     fmt_money,
     fmt_pct,
     fmt_price,
-    PRIMARY_GLOW,
-    attach_glow,
     make_card,
     make_label,
-    make_scroll_transparent,
+    make_scroll_opaque,
     set_prop,
-    style_glass_table,
+    style_table,
 )
 
 log = logging.getLogger(__name__)
@@ -108,6 +106,7 @@ class AnalyticsPage(BasePage):
         self.db = db
         self.client = client
         self._prices: PriceResult | None = None
+        self._chart_key: tuple | None = None   # что сейчас нарисовано на графике курса
         self._histories: dict[str, HistoryResult] = {}   # только 365-дневные истории
         self._days = PERIODS[0]
         self._thread: FunctionThread | None = None
@@ -128,7 +127,7 @@ class AnalyticsPage(BasePage):
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(body)
-        make_scroll_transparent(scroll)
+        make_scroll_opaque(scroll)
         self.content.addWidget(scroll, 1)
         self._update_chart_header()
 
@@ -158,7 +157,6 @@ class AnalyticsPage(BasePage):
             button = QPushButton(f"{days} дней")
             button.setObjectName("periodButton")
             button.setCheckable(True)
-            attach_glow(button, styles.ACCENT, alpha=80, blur=18, only_when_checked=True)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             self.period_group.addButton(button, days)
             periods.addWidget(button)
@@ -282,7 +280,6 @@ class AnalyticsPage(BasePage):
 
         self.add_alert_button = QPushButton("＋  Добавить Alert")
         self.add_alert_button.setProperty("variant", "primary")
-        attach_glow(self.add_alert_button, PRIMARY_GLOW, alpha=80, blur=20)
         self.add_alert_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_alert_button.clicked.connect(self._add_alert)
         self.check_button = QPushButton("Проверить сейчас")
@@ -316,7 +313,7 @@ class AnalyticsPage(BasePage):
         table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         table.setAlternatingRowColors(True)
-        style_glass_table(table)
+        style_table(table)
         table.setShowGrid(False)
         table.setWordWrap(False)
         table.setIconSize(QSize(22, 22))
@@ -332,7 +329,7 @@ class AnalyticsPage(BasePage):
             header.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
             table.setColumnWidth(col, width)
         table.setItemDelegateForColumn(
-            COL_STATUS, BadgeDelegate({"active": styles.ACCENT, "triggered": styles.WARNING}, table)
+            COL_STATUS, BadgeDelegate({"active": styles.ACCENT, "triggered": styles.NEUTRAL}, table)
         )
         table.setMinimumHeight(250)
         self.alerts_table = table
@@ -489,6 +486,7 @@ class AnalyticsPage(BasePage):
         if history is None or len(history.points) < 2:
             loading = self._thread is not None
             self.price_chart.show_message("Загрузка истории курса…" if loading else "Нет данных об истории курса")
+            self._chart_key = None
             for card in (self.card_min, self.card_max, self.card_avg, self.card_vol):
                 card.clear()
             self.price_label.setText("—")
@@ -501,7 +499,17 @@ class AnalyticsPage(BasePage):
         points = self._points_for_period(coin, history)
         stats = A.price_statistics(points)
         alerts = self.db.get_alerts(coin=coin)
-        self.price_chart.plot(points, average=stats.mean_price if stats else None, alerts=alerts)
+        # Полная перерисовка matplotlib — самая дорогая операция вкладки. Делаем её только
+        # если данные графика изменились (раньше — при каждом открытии вкладки и каждом
+        # обновлении курсов, даже когда рисовать нужно было то же самое).
+        chart_key = (
+            coin, self._days, history.source, history.updated_at, len(points), points[0], points[-1],
+            stats.mean_price if stats else None,
+            tuple((a["id"], a["direction"], a["threshold"], a.get("is_active")) for a in alerts),
+        )
+        if chart_key != self._chart_key:
+            self.price_chart.plot(points, average=stats.mean_price if stats else None, alerts=alerts)
+            self._chart_key = chart_key
 
         first, current = points[0][1], points[-1][1]
         change = current - first

@@ -50,11 +50,10 @@ from ui_analytics import AnalyticsPage
 from ui_common import (
     BasePage,
     FunctionThread,
-    GlassFrame,
     HistoryLoaderThread,
-    LiquidBackground,
+    SatinFrame,
     Toast,
-    attach_glow,
+    WindowBackground,
     fmt_age,
 )
 from ui_portfolio import PortfolioPage
@@ -116,9 +115,9 @@ class MainWindow(QMainWindow):
 
     # ================================================================== UI
     def _build_ui(self) -> None:
-        # Живой фон «жидкого стекла» рисует само окно (paintEvent) — так он виден
-        # и под вкладками, и под строкой состояния; центральный виджет прозрачный.
-        self._liquid_bg = LiquidBackground()
+        # Фон окна (графит + еле заметное янтарное свечение в углу) рисуется один раз
+        # в QPixmap в resizeEvent; paintEvent только копирует картинку.
+        self._window_bg = WindowBackground()
         self.stack = QStackedWidget()
         for _, page in self._pages:
             self.stack.addWidget(page)
@@ -146,7 +145,7 @@ class MainWindow(QMainWindow):
         self.navigate(0)
 
     def _build_sidebar(self) -> QFrame:
-        sidebar = GlassFrame(variant="sidebar")  # парящая стеклянная капсула
+        sidebar = SatinFrame(variant="sidebar")  # «парящая» графитовая панель с отступом от краёв
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(204)
         box = QVBoxLayout(sidebar)
@@ -181,8 +180,6 @@ class MainWindow(QMainWindow):
             button.setToolTip(f"Ctrl+{index + 1}")
             self.nav_group.addButton(button, index)
             box.addWidget(button)
-            # активный пункт — стеклянная «капля» с мягким синим свечением
-            attach_glow(button, styles.ACCENT, alpha=70, blur=20, only_when_checked=True)
             if index == ANALYTICS_INDEX:  # счётчик сработавших алертов на пункте меню
                 self.alerts_badge = QLabel(button)
                 self.alerts_badge.setObjectName("navBadge")
@@ -384,13 +381,15 @@ class MainWindow(QMainWindow):
 
     # =========================================================== закрытие
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
-        """Живой фон: готовый QPixmap из кэша (пересчитывается только при смене размера)."""
+        """Фон окна: один drawPixmap готовой картинки — без градиентов при скролле и наведении."""
         painter = QPainter(self)
-        self._liquid_bg.paint(painter, self)
+        self._window_bg.paint(painter, self)
         painter.end()
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
         super().resizeEvent(event)
+        if hasattr(self, "_window_bg"):  # фон перерисовывается только здесь
+            self._window_bg.rebuild(self.size(), self.devicePixelRatioF())
         if hasattr(self, "toast"):
             self.toast.reposition()
 

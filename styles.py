@@ -1,22 +1,22 @@
 """
-styles.py — тема «Dark Liquid Glass» (тёмное жидкое стекло) для КриптоТрекера.
+styles.py — тема «Тёмный графит · тёплый янтарь · бронза» для КриптоТрекера.
 
 Использование:
     app = QApplication(sys.argv)
     styles.apply_theme(app)
 
-Как устроено «стекло» (в QSS нет backdrop-filter, а QGraphicsBlurEffect
-размыл бы и текст внутри карточки):
-    • фон окна рисует MainWindow.paintEvent → ui_common.LiquidBackground:
-      тёмная база + мягкие цветные пятна, кэшируется в QPixmap;
-    • все промежуточные контейнеры прозрачны (здесь в QSS), поэтому
-      фон просвечивает сквозь карточки;
-    • карточки — ui_common.GlassFrame: сами рисуют полупрозрачную заливку,
-      глянец сверху и 1px рамку-блик (светлая сверху-слева → тусклая
-      снизу-справа). Текст и дочерние виджеты остаются идеально чёткими.
+Производительность — главное правило темы:
+    • все карточки, таблицы и графики НЕПРОЗРАЧНЫЕ (матовый графит). Тогда Qt
+      прокручивает страницы быстрым копированием пикселей (blit) и не перерисовывает
+      всё, что лежит под карточками;
+    • никаких QGraphicsEffect (тени, свечение, размытие) — в Qt они рисуются на CPU;
+    • «металлический» объём карточек — это лишь тонкая градиентная рамка 1px
+      и лёгкий верхний блик, их рисует ui_common.SatinFrame.paintEvent;
+    • фон окна (графит + еле заметное янтарное свечение в углу) рисуется один раз
+      в QPixmap при изменении размера окна.
 
 Виджеты оформляются через objectName и динамические свойства (property):
-    QFrame[card="true"]            — стеклянная карточка (рисует GlassFrame)
+    QFrame[card="true"]            — карточка (рисует SatinFrame)
     QLabel[role="..."]             — типографика: pageTitle, cardValue, ...
     QLabel[tone="profit|loss"]     — цвет прибыли/убытка
     QPushButton[variant="primary|ghost|danger|icon"]
@@ -37,39 +37,36 @@ from config import OTHER_COLOR as _CONFIG_OTHER_COLOR
 
 # ---------------------------------------------------------------- палитра
 # Имена констант прежние — их используют графики и страницы.
-BG = "#060913"            # обсидиановая база окна
-CARD = "#0F1626"          # непрозрачный «эквивалент» стекла: попапы, подсказки, диалоги
-CARD_ALT = "#16203A"      # hover в попапах
-BORDER = "#1C263A"        # тонкие разделители (непрозрачный вариант)
-BORDER_STRONG = "#2A364D"
-TEXT = "#EAF0F8"          # основной текст
-TEXT_MUTED = "#9AA8BD"    # подписи (контраст ≈ 7:1 на стекле)
-TEXT_DIM = "#75849B"      # второстепенное (≈ 4.6:1)
-ACCENT = "#3B82F6"        # синий
-ACCENT_HOVER = "#2563EB"
-ACCENT_CYAN = "#22D3EE"   # циан — вторая половина акцентного градиента
-PROFIT = "#00C853"
-LOSS = "#FF5252"
-WARNING = "#F5B700"       # бейдж «кэш», алерты
-NEUTRAL = "#9AA8BD"       # бейдж «демо»
+BG = "#0C0D10"            # глубокий графит — фон окна и страниц
+CARD = "#15161B"          # матовый графит: карточки, таблицы, графики
+CARD_ALT = "#191B22"      # боковая панель, попапы, hover
+INPUT = "#0F1014"         # утопленные поля ввода
+BORDER = "#2A2724"        # тёплая бронзово-графитовая рамка в покое
+BORDER_STRONG = "#3A352F"
+DIVIDER = "#22232A"       # разделители строк таблиц
+GRID = "#23252D"          # сетка графиков
+TEXT = "#F3EFEA"          # тёплый светлый: цифры и заголовки
+TEXT_MUTED = "#9A948C"    # вторичные подписи (контраст ≈ 6:1 на карточке)
+TEXT_DIM = "#66615B"      # мелкие метаданные, неактивное
+ACCENT = "#E5A93C"        # тёплый янтарь — главный акцент
+ACCENT_HOVER = "#F2BE54"
+ACCENT_PRESSED = "#C88B28"
+BRONZE = "#B87333"        # вторичный акцент
+BRONZE_SOFT = "#A8794C"
+BASIS = "#8C6B4A"         # пунктир «Вложено» на графике
+PROFIT = "#22C55E"        # изумруд: прибыль, BUY, LIVE
+LOSS = "#EF4444"          # тёплый коралл: убыток
+WARNING = "#E5A93C"       # бейдж «кэш», линии активных алертов
+NEUTRAL = "#9A948C"       # бейдж «демо», сработавшие алерты
 
-# Цветные пятна живого фона: (цвет, непрозрачность в центре).
-BG_BLOBS = (
-    ("#1D4ED8", 0.18),    # глубокий синий
-    ("#06B6D4", 0.12),    # бирюза / циан
-    ("#6D28D9", 0.14),    # индиго / фиолет
-    ("#1D4ED8", 0.10),
-)
-
-# Параметры стекла (RGBA, альфа 0–255) — их читает ui_common.GlassFrame.
-GLASS_FILL = (20, 28, 46, 133)          # rgba(20, 28, 46, 0.52)
-GLASS_FILL_DENSE = (16, 22, 36, 222)    # тост: плотное «матовое» стекло
-GLASS_EDGE_HI = (255, 255, 255, 66)     # блик рамки сверху-слева, 0.26
-GLASS_EDGE_LO = (255, 255, 255, 13)     # затухание снизу-справа, 0.05
-GLASS_SHEEN = (255, 255, 255, 13)       # внутренний глянец верхней трети, 0.05
-GLASS_RADIUS = 18
-SIDEBAR_RADIUS = 22
-GRID_ALPHA = 0.08                       # сетка и оси графиков
+# Карточки (RGBA, альфа 0–255) — их читает ui_common.SatinFrame
+CARD_RADIUS = 16
+SIDEBAR_RADIUS = 18
+EDGE_TOP = (229, 169, 60, 56)       # тёплый янтарный блик сверху, rgba(229,169,60,0.22)
+EDGE_MID = (58, 52, 46, 255)        # бронзовый графит по бокам
+EDGE_BOTTOM = (36, 32, 29, 255)     # тёмная бронза снизу
+SHEEN = (255, 236, 200, 9)          # лёгкий тёплый внутренний блик верхней части
+GLOW = ("#E5A93C", 0.05)            # еле заметное свечение в углу окна (5%)
 
 FONT_FAMILIES = ["Segoe UI", "Inter", "Roboto", "Helvetica Neue", "Arial", "DejaVu Sans"]
 FONT_SIZE_PT = 10
@@ -77,7 +74,7 @@ FONT_SIZE_PT = 10
 # Цвета монет живут в config.py (их используют и иконки, и графики).
 COIN_COLORS = _CONFIG_COIN_COLORS
 OTHER_COLOR = _CONFIG_OTHER_COLOR
-SELL_COLOR = "#F59E0B"  # бейдж SELL — оранжевый, чтобы не путать с убытком
+SELL_COLOR = "#D97736"  # бейдж SELL — бронзово-медный, чтобы не путать с убытком
 
 
 def tone_color(value: float | None) -> str:
@@ -94,30 +91,28 @@ def tone_name(value: float | None) -> str:
     return "profit" if value > 0 else "loss"
 
 
-# Повторяющиеся фрагменты QSS
-_GLASS_BTN = (
-    "background-color: rgba(255, 255, 255, 0.06);"
-    "border: 1px solid rgba(255, 255, 255, 0.10);"
-    "border-top-color: rgba(255, 255, 255, 0.22);"   # световая кромка сверху
+# Повторяющиеся фрагменты QSS (всё — сплошные цвета или простые градиенты, без эффектов)
+_SATIN_BTN = (
+    f"background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #22232A, stop:1 #1B1C22);"
+    f"border: 1px solid {BORDER};"
+    f"border-top-color: #3D372F;"          # тёплая кромка сверху
 )
 _RECESSED = (
-    "background-color: rgba(6, 10, 20, 0.45);"
-    "border: 1px solid rgba(255, 255, 255, 0.09);"
-    "border-top-color: rgba(0, 0, 0, 0.55);"          # «утопленность»: тень сверху
-    "border-bottom-color: rgba(255, 255, 255, 0.14);" # и отсвет снизу
+    f"background-color: {INPUT};"
+    f"border: 1px solid #24221F;"
+    f"border-top-color: #070809;"          # «утопленность»: тень сверху
+    f"border-bottom-color: #2E2A25;"       # и отсвет снизу
 )
-# «Капля» выбранного пункта: стеклянный градиент + яркая верхняя кромка
-_DROP = (
-    "background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,"
-    " stop:0 rgba(255, 255, 255, 0.16), stop:0.5 rgba(255, 255, 255, 0.07),"
-    " stop:1 rgba(255, 255, 255, 0.04));"
-    "border: 1px solid rgba(255, 255, 255, 0.12);"
-    "border-top-color: rgba(255, 255, 255, 0.42);"
+_AMBER_SELECTED = (
+    "background-color: rgba(229, 169, 60, 0.14);"
+    "border: 1px solid rgba(229, 169, 60, 0.40);"
+    f"color: {ACCENT};"
 )
 
 STYLESHEET = f"""
 /* ===================== база =====================
-   Глобального фона нет: всё прозрачно, чтобы просвечивал живой фон окна. */
+   Страницы прозрачные только в шапке (там виден фон окна); прокручиваемое
+   содержимое, карточки и таблицы — сплошные. */
 QWidget {{
     color: {TEXT};
     font-size: 13px;
@@ -126,17 +121,17 @@ QMainWindow {{ background-color: {BG}; }}
 QLabel {{ background: transparent; }}
 QStackedWidget, QStackedWidget > QWidget {{ background: transparent; }}
 QToolTip {{
-    background-color: #101A2E;
+    background-color: {CARD_ALT};
     color: {TEXT};
-    border: 1px solid rgba(255, 255, 255, 0.16);
+    border: 1px solid {BORDER_STRONG};
     border-radius: 8px;
     padding: 6px 9px;
 }}
 
-/* ===================== боковое меню — парящая стеклянная капсула ===================== */
+/* ===================== боковое меню ===================== */
 QFrame#sidebar {{ background: transparent; border: none; }}
 QLabel#appLogo {{
-    color: {ACCENT_CYAN};
+    color: {ACCENT};
     font-size: 22px;
     font-weight: 700;
 }}
@@ -152,178 +147,173 @@ QPushButton#navButton {{
     text-align: left;
     padding: 10px 14px;
     border: 1px solid transparent;
-    border-radius: 14px;
+    border-radius: 12px;
     color: {TEXT_MUTED};
     font-size: 14px;
     font-weight: 500;
     background: transparent;
 }}
 QPushButton#navButton:hover {{
-    background-color: rgba(255, 255, 255, 0.05);
+    background-color: rgba(243, 239, 234, 0.05);
     color: {TEXT};
 }}
 QPushButton#navButton:checked {{
-    {_DROP}
-    color: #FFFFFF;
+    {_AMBER_SELECTED}
     font-weight: 600;
 }}
 
 /* ===================== карточки =====================
-   Заливку, глянец и рамку-блик рисует GlassFrame.paintEvent. */
+   Сплошную заливку, рамку-блик и верхний блик рисует SatinFrame.paintEvent. */
 QFrame[card="true"] {{ background: transparent; border: none; }}
 
 /* ===================== типографика ===================== */
-QLabel[role="pageTitle"] {{ font-size: 24px; font-weight: 700; color: #F4F7FC; }}
+QLabel[role="pageTitle"] {{ font-size: 24px; font-weight: 700; color: {TEXT}; }}
 QLabel[role="pageSubtitle"] {{ font-size: 13px; color: {TEXT_MUTED}; }}
-QLabel[role="sectionTitle"] {{ font-size: 15px; font-weight: 600; color: #F1F5FB; }}
+QLabel[role="sectionTitle"] {{ font-size: 15px; font-weight: 600; color: {TEXT}; }}
 QLabel[role="cardTitle"] {{ font-size: 12px; font-weight: 600; color: {TEXT_MUTED}; }}
-QLabel[role="cardValue"] {{ font-size: 22px; font-weight: 700; color: #F6F9FD; }}
-/* неоновые стеклянные таблетки: фон ~16% + яркий текст + цветная обводка 35% */
+QLabel[role="cardValue"] {{ font-size: 22px; font-weight: 700; color: {TEXT}; }}
+/* бейджи-таблетки: мягкий фон 14% + яркий текст + тонкая цветная рамка */
 QLabel[role="cardDelta"] {{
     font-size: 12px;
     font-weight: 700;
     border-radius: 10px;
     padding: 2px 8px;
-    background-color: rgba(154, 168, 189, 0.14);
-    border: 1px solid rgba(154, 168, 189, 0.35);
+    background-color: rgba(154, 148, 140, 0.14);
+    border: 1px solid rgba(154, 148, 140, 0.35);
 }}
 QLabel[role="cardDelta"][tone="profit"] {{
-    background-color: rgba(0, 200, 83, 0.16);
-    border: 1px solid rgba(0, 200, 83, 0.35);
+    background-color: rgba(34, 197, 94, 0.14);
+    border: 1px solid rgba(34, 197, 94, 0.38);
 }}
 QLabel[role="cardDelta"][tone="loss"] {{
-    background-color: rgba(255, 82, 82, 0.16);
-    border: 1px solid rgba(255, 82, 82, 0.35);
+    background-color: rgba(239, 68, 68, 0.14);
+    border: 1px solid rgba(239, 68, 68, 0.38);
 }}
 QLabel[role="cardSub"] {{ font-size: 12px; color: {TEXT_MUTED}; }}
 QLabel[role="muted"] {{ color: {TEXT_MUTED}; }}
-QLabel[role="hint"] {{ color: {TEXT_DIM}; font-size: 12px; }}
-QLabel[role="placeholderIcon"] {{ font-size: 40px; color: rgba(255, 255, 255, 0.18); }}
+QLabel[role="hint"] {{ color: {TEXT_MUTED}; font-size: 12px; }}
+QLabel[role="placeholderIcon"] {{ font-size: 40px; color: {BORDER_STRONG}; }}
 
 QLabel[tone="profit"] {{ color: {PROFIT}; }}
 QLabel[tone="loss"] {{ color: {LOSS}; }}
 
 /* ===================== бейдж источника ===================== */
 QLabel#sourceBadge {{
-    border-radius: 11px;
-    padding: 3px 11px;
+    border-radius: 10px;
+    padding: 3px 10px;
     font-size: 11px;
     font-weight: 700;
     color: {NEUTRAL};
-    background-color: rgba(154, 168, 189, 0.14);
-    border: 1px solid rgba(154, 168, 189, 0.35);
+    background-color: rgba(154, 148, 140, 0.14);
+    border: 1px solid rgba(154, 148, 140, 0.35);
 }}
 QLabel#sourceBadge[source="live"] {{
-    color: #19E07A;
-    background-color: rgba(0, 200, 83, 0.16);
-    border: 1px solid rgba(0, 200, 83, 0.35);
+    color: {PROFIT};
+    background-color: rgba(34, 197, 94, 0.14);
+    border: 1px solid rgba(34, 197, 94, 0.38);
 }}
 QLabel#sourceBadge[source="cache"], QLabel#sourceBadge[source="mixed"] {{
-    color: #FFC929;
-    background-color: rgba(245, 183, 0, 0.16);
-    border: 1px solid rgba(245, 183, 0, 0.35);
+    color: {ACCENT};
+    background-color: rgba(229, 169, 60, 0.14);
+    border: 1px solid rgba(229, 169, 60, 0.40);
 }}
 QLabel#sourceBadge[source="loading"] {{
-    color: #6EA8FF;
-    background-color: rgba(59, 130, 246, 0.16);
-    border: 1px solid rgba(59, 130, 246, 0.35);
+    color: {BRONZE_SOFT};
+    background-color: rgba(184, 115, 51, 0.14);
+    border: 1px solid rgba(184, 115, 51, 0.40);
 }}
 
-/* ===================== кнопки — стеклянные капсулы ===================== */
+/* ===================== кнопки ===================== */
 QPushButton {{
-    {_GLASS_BTN}
+    {_SATIN_BTN}
     color: {TEXT};
     border-radius: 12px;
     padding: 8px 16px;
     font-weight: 600;
 }}
 QPushButton:hover {{
-    background-color: rgba(255, 255, 255, 0.10);
-    border-color: rgba(255, 255, 255, 0.16);
-    border-top-color: rgba(255, 255, 255, 0.30);
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2A2A30, stop:1 #212228);
+    border-color: #4A4238;
+    border-top-color: #5A4E3E;
 }}
-QPushButton:pressed {{ background-color: rgba(255, 255, 255, 0.04); }}
+QPushButton:pressed {{ background-color: #18191E; }}
 QPushButton:disabled {{
     color: {TEXT_DIM};
-    background-color: rgba(255, 255, 255, 0.03);
-    border-color: rgba(255, 255, 255, 0.06);
+    background-color: #17181D;
+    border-color: #222226;
 }}
 QPushButton:focus {{ outline: none; }}
 
-/* главная кнопка: сочный полупрозрачный градиент синий → циан + яркая кромка сверху.
-   Края градиента темнее неона, чтобы белый текст читался (контраст ≥ 4.5:1). */
+/* главная кнопка: янтарь → бронза, тёмный графитовый жирный текст (контраст ≈ 8:1) */
 QPushButton[variant="primary"] {{
-    background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-        stop:0 rgba(37, 99, 235, 0.92), stop:1 rgba(14, 135, 168, 0.92));
-    border: 1px solid rgba(103, 232, 249, 0.30);
-    border-top-color: rgba(255, 255, 255, 0.60);
-    border-bottom-color: rgba(8, 47, 73, 0.60);
-    color: #FFFFFF;
+    background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {ACCENT}, stop:1 {BRONZE});
+    border: 1px solid #C4863A;
+    border-top-color: #F6CC78;
+    border-bottom-color: #8A5526;
+    color: {BG};
+    font-weight: 700;
 }}
 QPushButton[variant="primary"]:hover {{
-    background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-        stop:0 rgba(59, 130, 246, 0.95), stop:1 rgba(8, 145, 178, 0.95));
-    border-top-color: rgba(255, 255, 255, 0.75);
+    background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {ACCENT_HOVER}, stop:1 #C9803D);
+    border-top-color: #FFDD94;
 }}
 QPushButton[variant="primary"]:pressed {{
-    background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-        stop:0 rgba(29, 78, 216, 0.95), stop:1 rgba(14, 116, 144, 0.95));
-    border-top-color: rgba(255, 255, 255, 0.35);
+    background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {ACCENT_PRESSED}, stop:1 #9C5F29);
+    border-top-color: #D9A24A;
 }}
 QPushButton[variant="primary"]:disabled {{
-    background-color: rgba(59, 130, 246, 0.18);
-    border: 1px solid rgba(59, 130, 246, 0.25);
-    border-top-color: rgba(255, 255, 255, 0.20);
-    color: #A9C2E6;
+    background-color: #3A3226;
+    border: 1px solid #4A3F2E;
+    color: #9C8F7C;
 }}
 
-/* ===================== таблицы: прозрачные строки на стекле ===================== */
+/* ===================== таблицы: сплошной графит ===================== */
 QTableView, QTableWidget {{
-    background: transparent;
-    alternate-background-color: rgba(255, 255, 255, 0.022);
+    background-color: {CARD};
+    alternate-background-color: #17181D;
     border: none;
     gridline-color: transparent;
-    selection-background-color: rgba(59, 130, 246, 0.20);
+    selection-background-color: rgba(229, 169, 60, 0.16);
     selection-color: {TEXT};
     outline: none;
 }}
 QTableView::item {{
     padding: 0px 10px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+    border-bottom: 1px solid {DIVIDER};
 }}
 QTableView::item:selected {{
-    background-color: rgba(59, 130, 246, 0.20);
+    background-color: rgba(229, 169, 60, 0.16);
     color: {TEXT};
 }}
-QHeaderView {{ background: transparent; border: none; }}
+QHeaderView {{ background-color: {CARD}; border: none; }}
 QHeaderView::section {{
-    background: transparent;
+    background-color: {CARD};
     color: {TEXT_MUTED};
     border: none;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+    border-bottom: 1px solid {BORDER};
     padding: 10px 10px;
     padding-right: 16px;   /* место под стрелку сортировки */
     font-size: 12px;
     font-weight: 600;
 }}
 QHeaderView::section:hover {{ color: {TEXT}; }}
-QTableCornerButton::section {{ background: transparent; border: none; }}
+QTableCornerButton::section {{ background-color: {CARD}; border: none; }}
 
-/* ===================== поля ввода — «утопленное» тёмное стекло ===================== */
+/* ===================== поля ввода — утопленный графит ===================== */
 QLineEdit, QComboBox, QDateEdit, QDoubleSpinBox, QSpinBox {{
     {_RECESSED}
-    border-radius: 12px;
+    border-radius: 10px;
     padding: 6px 12px;
     min-height: 20px;
-    selection-background-color: {ACCENT};
+    selection-background-color: rgba(229, 169, 60, 0.45);
+    selection-color: {TEXT};
 }}
 QLineEdit:hover, QComboBox:hover, QDateEdit:hover {{
-    border-color: rgba(255, 255, 255, 0.16);
-    border-top-color: rgba(0, 0, 0, 0.55);
+    border-color: #3A342C;
+    border-top-color: #070809;
 }}
 QLineEdit:focus, QComboBox:focus, QDateEdit:focus, QDoubleSpinBox:focus, QSpinBox:focus {{
-    background-color: rgba(59, 130, 246, 0.08);
-    border: 1px solid rgba(96, 165, 250, 0.85);
+    border: 1px solid {ACCENT};
 }}
 QComboBox::drop-down, QDateEdit::drop-down {{
     subcontrol-origin: padding;
@@ -337,33 +327,32 @@ QComboBox::down-arrow, QDateEdit::down-arrow {{
     height: 12px;
 }}
 QComboBox::down-arrow:on {{ top: 1px; }}
-/* выпадающие списки — отдельные окна, поэтому непрозрачные */
 QComboBox QAbstractItemView {{
-    background-color: {CARD};
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    selection-background-color: rgba(59, 130, 246, 0.45);
-    selection-color: #FFFFFF;
+    background-color: {CARD_ALT};
+    border: 1px solid {BORDER_STRONG};
+    selection-background-color: rgba(229, 169, 60, 0.22);
+    selection-color: {TEXT};
     outline: none;
     padding: 4px;
 }}
 QMenu {{
-    background-color: {CARD};
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    background-color: {CARD_ALT};
+    border: 1px solid {BORDER_STRONG};
     padding: 4px;
 }}
 QMenu::item {{ padding: 6px 18px; border-radius: 6px; }}
-QMenu::item:selected {{ background-color: rgba(59, 130, 246, 0.35); }}
+QMenu::item:selected {{ background-color: rgba(229, 169, 60, 0.22); }}
 
 /* ===================== скроллбары ===================== */
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
 QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
 QScrollBar::handle:vertical, QScrollBar::handle:horizontal {{
-    background-color: rgba(255, 255, 255, 0.14);
+    background-color: #2E2B28;
     border-radius: 3px;
 }}
 QScrollBar::handle:vertical {{ min-height: 32px; }}
 QScrollBar::handle:horizontal {{ min-width: 32px; }}
-QScrollBar::handle:hover {{ background-color: rgba(255, 255, 255, 0.26); }}
+QScrollBar::handle:hover {{ background-color: #4A4238; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: none; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
 
@@ -371,10 +360,8 @@ QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
 QLabel[role="fieldLabel"] {{ font-size: 12px; font-weight: 600; color: {TEXT_MUTED}; }}
 QLabel[role="fieldValue"] {{ font-size: 17px; font-weight: 700; }}
 QLineEdit[invalid="true"], QComboBox[invalid="true"], QDateEdit[invalid="true"] {{
-    background-color: rgba(255, 82, 82, 0.07);
-    border: 1px solid rgba(255, 82, 82, 0.85);
+    border: 1px solid {LOSS};
 }}
-/* переключатель «Покупка / Продажа»: выбранный сегмент — цветная стеклянная капля */
 QPushButton#segment {{
     {_RECESSED}
     color: {TEXT_MUTED};
@@ -382,45 +369,39 @@ QPushButton#segment {{
 }}
 QPushButton#segment:hover {{ color: {TEXT}; }}
 QPushButton#segment[side="buy"]:checked {{
-    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 rgba(0, 200, 83, 0.30), stop:1 rgba(0, 200, 83, 0.12));
-    border: 1px solid rgba(0, 200, 83, 0.45);
-    border-top-color: rgba(190, 255, 214, 0.70);
-    color: #2BE786;
+    background-color: rgba(34, 197, 94, 0.14);
+    border: 1px solid rgba(34, 197, 94, 0.45);
+    color: {PROFIT};
 }}
 QPushButton#segment[side="sell"]:checked {{
-    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 rgba(245, 158, 11, 0.30), stop:1 rgba(245, 158, 11, 0.12));
-    border: 1px solid rgba(245, 158, 11, 0.45);
-    border-top-color: rgba(255, 226, 170, 0.70);
-    color: #FFB43A;
+    background-color: rgba(217, 119, 54, 0.16);
+    border: 1px solid rgba(217, 119, 54, 0.50);
+    color: {SELL_COLOR};
 }}
 QPushButton[variant="ghost"] {{
-    background-color: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-top-color: rgba(255, 255, 255, 0.20);
+    background-color: transparent;
+    border: 1px solid {BORDER};
     color: {TEXT_MUTED};
     padding: 7px 12px;
 }}
 QPushButton[variant="ghost"]:hover {{
-    color: {TEXT};
-    background-color: rgba(59, 130, 246, 0.10);
-    border-color: rgba(96, 165, 250, 0.60);
+    color: {ACCENT};
+    background-color: rgba(229, 169, 60, 0.08);
+    border-color: rgba(229, 169, 60, 0.45);
 }}
 QPushButton[variant="danger"] {{
-    background-color: rgba(255, 82, 82, 0.06);
-    border: 1px solid rgba(255, 82, 82, 0.40);
-    border-top-color: rgba(255, 160, 160, 0.50);
-    color: #FF6B6B;
+    background-color: transparent;
+    border: 1px solid rgba(239, 68, 68, 0.40);
+    color: {LOSS};
 }}
-QPushButton[variant="danger"]:hover {{ background-color: rgba(255, 82, 82, 0.16); border-color: {LOSS}; }}
+QPushButton[variant="danger"]:hover {{ background-color: rgba(239, 68, 68, 0.12); border-color: {LOSS}; }}
 QPushButton[variant="danger"]:disabled {{
     background-color: transparent;
-    border-color: rgba(255, 255, 255, 0.07);
+    border-color: #222226;
     color: {TEXT_DIM};
 }}
 
-/* ===================== календарь QDateEdit (отдельное окно — непрозрачный) ===================== */
+/* ===================== календарь QDateEdit ===================== */
 QCalendarWidget {{ background-color: {CARD}; }}
 QCalendarWidget QWidget#qt_calendar_navigationbar {{ background-color: {CARD_ALT}; }}
 QCalendarWidget QToolButton {{
@@ -431,14 +412,14 @@ QCalendarWidget QToolButton {{
     padding: 4px 8px;
     font-weight: 600;
 }}
-QCalendarWidget QToolButton:hover {{ background-color: rgba(255, 255, 255, 0.08); }}
+QCalendarWidget QToolButton:hover {{ background-color: rgba(229, 169, 60, 0.12); }}
 QCalendarWidget QMenu {{ background-color: {CARD}; color: {TEXT}; }}
-QCalendarWidget QSpinBox {{ background-color: {BG}; padding: 2px 6px; border-radius: 6px; }}
+QCalendarWidget QSpinBox {{ background-color: {INPUT}; padding: 2px 6px; border-radius: 6px; }}
 QCalendarWidget QAbstractItemView {{
     background-color: {CARD};
     color: {TEXT};
     selection-background-color: {ACCENT};
-    selection-color: #FFFFFF;
+    selection-color: {BG};
     outline: none;
 }}
 QCalendarWidget QAbstractItemView:disabled {{ color: {TEXT_DIM}; }}
@@ -446,25 +427,18 @@ QCalendarWidget QAbstractItemView:disabled {{ color: {TEXT_DIM}; }}
 /* ===================== легенда графика ===================== */
 QWidget#allocLegend, QWidget#allocLegend QWidget {{ background: transparent; }}
 
-/* ===================== аналитика: кнопки периода — стеклянные капли ===================== */
+/* ===================== аналитика ===================== */
 QPushButton#periodButton {{
     {_RECESSED}
     color: {TEXT_MUTED};
     padding: 7px 16px;
-    border-radius: 14px;
+    border-radius: 12px;
 }}
 QPushButton#periodButton:hover {{ color: {TEXT}; }}
-QPushButton#periodButton:checked {{
-    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-        stop:0 rgba(96, 165, 250, 0.34), stop:1 rgba(37, 99, 235, 0.16));
-    border: 1px solid rgba(96, 165, 250, 0.50);
-    border-top-color: rgba(220, 235, 255, 0.70);
-    color: #FFFFFF;
-}}
+QPushButton#periodButton:checked {{ {_AMBER_SELECTED} }}
 QLabel#navBadge {{
-    background-color: rgba(255, 82, 82, 0.92);
+    background-color: {LOSS};
     color: #FFFFFF;
-    border: 1px solid rgba(255, 190, 190, 0.70);
     border-radius: 9px;
     padding: 0px 6px;
     font-size: 11px;
@@ -472,10 +446,9 @@ QLabel#navBadge {{
 }}
 
 QPushButton[variant="icon"] {{
-    background-color: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-top-color: rgba(255, 255, 255, 0.22);
-    border-radius: 10px;
+    background-color: transparent;
+    border: 1px solid {BORDER};
+    border-radius: 8px;
     color: {TEXT_MUTED};
     padding: 0px;
     min-width: 30px;
@@ -484,21 +457,21 @@ QPushButton[variant="icon"] {{
     max-height: 28px;
     font-size: 14px;
 }}
-QPushButton[variant="icon"]:hover {{ color: {TEXT}; border-color: rgba(96, 165, 250, 0.70); }}
+QPushButton[variant="icon"]:hover {{ color: {ACCENT}; border-color: rgba(229, 169, 60, 0.55); }}
 QPushButton[variant="icon"][danger="true"]:hover {{
     color: {LOSS};
-    background-color: rgba(255, 82, 82, 0.12);
-    border-color: rgba(255, 82, 82, 0.70);
+    background-color: rgba(239, 68, 68, 0.10);
+    border-color: rgba(239, 68, 68, 0.60);
 }}
 
 /* прозрачные контейнеры раскладки внутри карточек и ячеек таблиц */
 QWidget#container {{ background: transparent; }}
 
 /* ===================== всплывающее уведомление =====================
-   Плотное матовое стекло и янтарный блик рисует GlassFrame (variant="toast"). */
+   Сплошной графит и бронзово-янтарную рамку рисует SatinFrame (variant="toast"). */
 QFrame#toast {{ background: transparent; border: none; }}
-QLabel#toastIcon {{ color: {WARNING}; font-size: 18px; }}
-QLabel#toastTitle {{ font-size: 14px; font-weight: 700; color: #FFE7A3; }}
+QLabel#toastIcon {{ color: {ACCENT}; font-size: 18px; }}
+QLabel#toastTitle {{ font-size: 14px; font-weight: 700; color: {ACCENT_HOVER}; }}
 QLabel#toastBody {{ color: {TEXT}; font-size: 13px; }}
 QPushButton#toastClose {{
     background: transparent;
@@ -509,15 +482,16 @@ QPushButton#toastClose {{
 }}
 QPushButton#toastClose:hover {{ color: {TEXT}; }}
 
-/* ===================== прокручиваемые страницы ===================== */
+/* ===================== прокручиваемые страницы =====================
+   Фон содержимого — сплошной BG (палитра + autoFillBackground в коде):
+   так Qt прокручивает копированием пикселей, без перерисовки всего. */
 QScrollArea {{ border: none; background: transparent; }}
-QScrollArea > QWidget > QWidget {{ background: transparent; }}
 
 /* ===================== прочее ===================== */
 QStatusBar {{
-    background-color: rgba(8, 12, 24, 0.55);
+    background-color: #0A0B0D;
     color: {TEXT_MUTED};
-    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    border-top: 1px solid {DIVIDER};
 }}
 QStatusBar QLabel {{ color: {TEXT_MUTED}; padding: 0 6px; }}
 QStatusBar::item {{ border: none; }}
@@ -530,7 +504,7 @@ QMessageBox QPushButton {{ min-width: 90px; }}
 def _build_palette() -> QPalette:
     """
     Палитра для того, что не покрывает QSS: отдельные окна (диалоги, меню,
-    календарь, выпадающие списки) — они должны быть непрозрачными.
+    календарь, выпадающие списки) и сплошной фон прокручиваемых страниц.
     """
     pal = QPalette()
     roles = {
@@ -544,7 +518,7 @@ def _build_palette() -> QPalette:
         QPalette.ColorRole.ToolTipBase: CARD,
         QPalette.ColorRole.ToolTipText: TEXT,
         QPalette.ColorRole.Highlight: ACCENT,
-        QPalette.ColorRole.HighlightedText: "#FFFFFF",
+        QPalette.ColorRole.HighlightedText: BG,
         QPalette.ColorRole.PlaceholderText: TEXT_DIM,
         QPalette.ColorRole.Link: ACCENT,
     }

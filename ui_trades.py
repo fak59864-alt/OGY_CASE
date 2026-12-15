@@ -51,13 +51,11 @@ from ui_common import (
     fmt_money,
     fmt_pct,
     fmt_price,
-    PRIMARY_GLOW,
-    attach_glow,
     make_card,
     make_label,
-    make_scroll_transparent,
+    make_scroll_opaque,
     set_prop,
-    style_glass_table,
+    style_table,
 )
 
 log = logging.getLogger(__name__)
@@ -129,7 +127,7 @@ class TradesPage(BasePage):
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(body)
-        make_scroll_transparent(scroll)
+        make_scroll_opaque(scroll)
         self.content.addWidget(scroll, 1)
 
     # =================================================================== форма
@@ -200,7 +198,6 @@ class TradesPage(BasePage):
 
         self.add_button = QPushButton("＋  Добавить сделку")
         self.add_button.setProperty("variant", "primary")
-        attach_glow(self.add_button, PRIMARY_GLOW, alpha=80, blur=20)
         self.add_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_button.clicked.connect(self._add_trade)
 
@@ -233,9 +230,6 @@ class TradesPage(BasePage):
         button.setObjectName("segment")
         button.setProperty("side", side)
         button.setCheckable(True)
-        # выбранная сторона — цветная стеклянная капля с мягким свечением
-        attach_glow(button, styles.PROFIT if side == "buy" else styles.SELL_COLOR,
-                    alpha=70, blur=18, only_when_checked=True)
         button.setCursor(Qt.CursorShape.PointingHandCursor)
         return button
 
@@ -303,11 +297,11 @@ class TradesPage(BasePage):
     def _build_table_card(self) -> QFrame:
         card = make_card()
         box = QVBoxLayout(card)
-        box.setContentsMargins(0, 14, 0, 12)
+        box.setContentsMargins(1, 14, 1, 12)  # 1px — таблица не закрывает рамку карточки
         box.setSpacing(10)
 
         head = QHBoxLayout()
-        head.setContentsMargins(18, 0, 18, 0)
+        head.setContentsMargins(17, 0, 17, 0)
         head.setSpacing(10)
         head.addWidget(make_label("Сделки", "sectionTitle"))
         self.count_label = make_label("", "muted")
@@ -353,7 +347,7 @@ class TradesPage(BasePage):
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         table.setAlternatingRowColors(True)
-        style_glass_table(table)
+        style_table(table)
         table.setShowGrid(False)
         table.setWordWrap(False)
         table.setIconSize(QSize(22, 22))
@@ -392,7 +386,7 @@ class TradesPage(BasePage):
             "hint",
         )
         foot.setWordWrap(True)
-        foot.setContentsMargins(18, 0, 18, 0)
+        foot.setContentsMargins(17, 0, 17, 0)
         box.addWidget(foot)
         return card
 
