@@ -60,9 +60,13 @@ from ui_common import (
     fmt_money,
     fmt_pct,
     fmt_price,
+    PRIMARY_GLOW,
+    attach_glow,
     make_card,
     make_label,
+    make_scroll_transparent,
     set_prop,
+    style_glass_table,
 )
 
 log = logging.getLogger(__name__)
@@ -124,6 +128,7 @@ class AnalyticsPage(BasePage):
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(body)
+        make_scroll_transparent(scroll)
         self.content.addWidget(scroll, 1)
         self._update_chart_header()
 
@@ -148,11 +153,12 @@ class AnalyticsPage(BasePage):
         self.period_group = QButtonGroup(self)
         self.period_group.setExclusive(True)
         periods = QHBoxLayout()
-        periods.setSpacing(4)
+        periods.setSpacing(6)
         for days in PERIODS:
             button = QPushButton(f"{days} дней")
             button.setObjectName("periodButton")
             button.setCheckable(True)
+            attach_glow(button, styles.ACCENT, alpha=80, blur=18, only_when_checked=True)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             self.period_group.addButton(button, days)
             periods.addWidget(button)
@@ -276,6 +282,7 @@ class AnalyticsPage(BasePage):
 
         self.add_alert_button = QPushButton("＋  Добавить Alert")
         self.add_alert_button.setProperty("variant", "primary")
+        attach_glow(self.add_alert_button, PRIMARY_GLOW, alpha=80, blur=20)
         self.add_alert_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_alert_button.clicked.connect(self._add_alert)
         self.check_button = QPushButton("Проверить сейчас")
@@ -309,6 +316,7 @@ class AnalyticsPage(BasePage):
         table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         table.setAlternatingRowColors(True)
+        style_glass_table(table)
         table.setShowGrid(False)
         table.setWordWrap(False)
         table.setIconSize(QSize(22, 22))
@@ -320,7 +328,7 @@ class AnalyticsPage(BasePage):
         header.setMinimumSectionSize(40)
         for col in (1, 3):  # порог и «до порога» — по содержимому, чтобы суммы не обрезались
             header.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
-        for col, width in ((0, 90), (COL_STATUS, 108), (COL_ACTIONS, 80)):
+        for col, width in ((0, 90), (COL_STATUS, 102), (COL_ACTIONS, 92)):  # 92: ячейка минус padding 2×10 = место под 2 кнопки
             header.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
             table.setColumnWidth(col, width)
         table.setItemDelegateForColumn(
@@ -589,8 +597,8 @@ class AnalyticsPage(BasePage):
     def _actions_widget(self, alert_id: int, active: bool) -> QWidget:
         box = _container()
         row = QHBoxLayout(box)
-        row.setContentsMargins(4, 0, 10, 0)
-        row.setSpacing(6)
+        row.setContentsMargins(0, 0, 2, 0)
+        row.setSpacing(5)
         row.addStretch(1)
         if not active:
             again = QPushButton("↺")

@@ -26,7 +26,7 @@ import time
 import traceback
 
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QCloseEvent, QKeySequence, QResizeEvent, QShortcut
+from PyQt6.QtGui import QCloseEvent, QKeySequence, QPainter, QPaintEvent, QResizeEvent, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -47,7 +47,16 @@ from api_client import SOURCE_DEMO, CoinGeckoClient, HistoryResult, PriceResult
 from config import HISTORY_CACHE_TTL, MIN_REQUEST_INTERVAL, PORTFOLIO_HISTORY_DAYS
 from database import Database
 from ui_analytics import AnalyticsPage
-from ui_common import BasePage, FunctionThread, HistoryLoaderThread, Toast, fmt_age
+from ui_common import (
+    BasePage,
+    FunctionThread,
+    GlassFrame,
+    HistoryLoaderThread,
+    LiquidBackground,
+    Toast,
+    attach_glow,
+    fmt_age,
+)
 from ui_portfolio import PortfolioPage
 from ui_trades import TradesPage
 
@@ -107,13 +116,16 @@ class MainWindow(QMainWindow):
 
     # ================================================================== UI
     def _build_ui(self) -> None:
+        # Живой фон «жидкого стекла» рисует само окно (paintEvent) — так он виден
+        # и под вкладками, и под строкой состояния; центральный виджет прозрачный.
+        self._liquid_bg = LiquidBackground()
         self.stack = QStackedWidget()
         for _, page in self._pages:
             self.stack.addWidget(page)
 
         central = QWidget()
         layout = QHBoxLayout(central)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(14, 14, 0, 10)  # меню «парит» с отступом от краёв окна
         layout.setSpacing(0)
         layout.addWidget(self._build_sidebar())
         layout.addWidget(self.stack, 1)
@@ -134,11 +146,11 @@ class MainWindow(QMainWindow):
         self.navigate(0)
 
     def _build_sidebar(self) -> QFrame:
-        sidebar = QFrame()
+        sidebar = GlassFrame(variant="sidebar")  # парящая стеклянная капсула
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(210)
+        sidebar.setFixedWidth(204)
         box = QVBoxLayout(sidebar)
-        box.setContentsMargins(16, 22, 16, 18)
+        box.setContentsMargins(14, 22, 14, 18)
         box.setSpacing(4)
 
         brand = QHBoxLayout()
@@ -169,10 +181,14 @@ class MainWindow(QMainWindow):
             button.setToolTip(f"Ctrl+{index + 1}")
             self.nav_group.addButton(button, index)
             box.addWidget(button)
+            # активный пункт — стеклянная «капля» с мягким синим свечением
+            attach_glow(button, styles.ACCENT, alpha=70, blur=20, only_when_checked=True)
             if index == ANALYTICS_INDEX:  # счётчик сработавших алертов на пункте меню
                 self.alerts_badge = QLabel(button)
                 self.alerts_badge.setObjectName("navBadge")
                 self.alerts_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.alerts_badge.setFixedHeight(18)  # круглая «таблетка», а не растянутый блок
+                self.alerts_badge.setMinimumWidth(18)
                 self.alerts_badge.setToolTip("Сработавшие алерты")
                 self.alerts_badge.hide()
                 inner = QHBoxLayout(button)
@@ -367,6 +383,12 @@ class MainWindow(QMainWindow):
         self.status_text.setText(text)
 
     # =========================================================== закрытие
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
+        """Живой фон: готовый QPixmap из кэша (пересчитывается только при смене размера)."""
+        painter = QPainter(self)
+        self._liquid_bg.paint(painter, self)
+        painter.end()
+
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
         super().resizeEvent(event)
         if hasattr(self, "toast"):

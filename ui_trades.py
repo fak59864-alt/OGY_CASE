@@ -51,9 +51,13 @@ from ui_common import (
     fmt_money,
     fmt_pct,
     fmt_price,
+    PRIMARY_GLOW,
+    attach_glow,
     make_card,
     make_label,
+    make_scroll_transparent,
     set_prop,
+    style_glass_table,
 )
 
 log = logging.getLogger(__name__)
@@ -125,6 +129,7 @@ class TradesPage(BasePage):
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(body)
+        make_scroll_transparent(scroll)
         self.content.addWidget(scroll, 1)
 
     # =================================================================== форма
@@ -195,6 +200,7 @@ class TradesPage(BasePage):
 
         self.add_button = QPushButton("＋  Добавить сделку")
         self.add_button.setProperty("variant", "primary")
+        attach_glow(self.add_button, PRIMARY_GLOW, alpha=80, blur=20)
         self.add_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_button.clicked.connect(self._add_trade)
 
@@ -227,6 +233,9 @@ class TradesPage(BasePage):
         button.setObjectName("segment")
         button.setProperty("side", side)
         button.setCheckable(True)
+        # выбранная сторона — цветная стеклянная капля с мягким свечением
+        attach_glow(button, styles.PROFIT if side == "buy" else styles.SELL_COLOR,
+                    alpha=70, blur=18, only_when_checked=True)
         button.setCursor(Qt.CursorShape.PointingHandCursor)
         return button
 
@@ -344,6 +353,7 @@ class TradesPage(BasePage):
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         table.setAlternatingRowColors(True)
+        style_glass_table(table)
         table.setShowGrid(False)
         table.setWordWrap(False)
         table.setIconSize(QSize(22, 22))

@@ -43,8 +43,11 @@ from ui_common import (
     fmt_money,
     fmt_pct,
     fmt_price,
+    PRIMARY_GLOW,
+    attach_glow,
     make_card,
     make_label,
+    style_glass_table,
 )
 
 log = logging.getLogger(__name__)
@@ -90,6 +93,7 @@ class PortfolioPage(BasePage):
         self.refresh_button.setToolTip("Запросить свежие курсы CoinGecko (не чаще раза в минуту)")
         self.refresh_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.refresh_button.setMinimumWidth(170)
+        attach_glow(self.refresh_button, PRIMARY_GLOW, alpha=80, blur=20)
         self.refresh_button.clicked.connect(self.refresh_requested.emit)
 
         self.header_actions.addWidget(self.export_button)
@@ -150,6 +154,7 @@ class PortfolioPage(BasePage):
         table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         table.setAlternatingRowColors(True)
+        style_glass_table(table)  # прозрачные строки + стеклянная подсветка строки под курсором
         table.setShowGrid(False)
         table.setWordWrap(False)
         table.setIconSize(QSize(26, 26))

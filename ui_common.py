@@ -3,6 +3,7 @@ ui_common.py — общие кирпичики интерфейса для вс�
 
 * форматирование чисел ($, %, количества монет);
 * BasePage — базовый класс вкладки (заголовок, сигналы, единый интерфейс обновления);
+* GlassFrame / LiquidBackground — «жидкое стекло»: стеклянные карточки и живой фон окна;
 * SummaryCard, SourceBadge, ElidedLabel, SortableItem, coin_icon — виджеты;
 * FunctionThread — запуск функции в фоновом QThread (сеть не блокирует UI).
 """
@@ -14,9 +15,22 @@ import time
 from datetime import datetime
 from typing import Any, Callable
 
-from PyQt6.QtCore import QRectF, QThread, QTimer, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
+from PyQt6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, QThread, QTimer, Qt, pyqtSignal
+from PyQt6.QtGui import (
+    QBrush,
+    QColor,
+    QFont,
+    QFontMetrics,
+    QIcon,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QRadialGradient,
+)
 from PyQt6.QtWidgets import (
+    QAbstractButton,
     QApplication,
     QFrame,
     QGraphicsDropShadowEffect,
@@ -27,6 +41,7 @@ from PyQt6.QtWidgets import (
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
+    QTableView,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -126,10 +141,227 @@ def make_label(text: str = "", role: str | None = None, *, parent: QWidget | Non
     return label
 
 
-def make_card(parent: QWidget | None = None) -> QFrame:
-    frame = QFrame(parent)
-    frame.setProperty("card", True)
-    return frame
+# ===========================================================================
+# Жидкое стекло
+# ===========================================================================
+def _rgba(values: tuple[int, int, int, int]) -> QColor:
+    return QColor(*values)
+
+
+class LiquidBackground:
+    """
+    Живой фон окна: обсидиановая база + мягкие размытые цветные пятна
+    (QRadialGradient). Картинка кэшируется в QPixmap и перерисовывается
+    только при смене размера окна — paintEvent лишь копирует готовый пиксмап.
+
+    Пример:  self._bg = LiquidBackground();  в paintEvent: self._bg.paint(painter, self)
+    """
+
+    # (центр в долях ширины/высоты, радиус в долях диагонали) — по углам и краям
+    _LAYOUT = (
+        ((0.02, 0.00), 0.55),   # синий — левый верхний угол (под меню)
+        ((1.00, 0.08), 0.50),   # циан — правый верхний край
+        ((0.92, 1.02), 0.55),   # индиго — правый нижний угол
+        ((0.30, 1.00), 0.42),   # синий — снизу слева
+    )
+
+    def __init__(self) -> None:
+        self._cache: QPixmap | None = None
+        self._key: tuple[int, int, float] | None = None
+
+    def pixmap(self, size: QSize, dpr: float) -> QPixmap:
+        key = (size.width(), size.height(), dpr)
+        if self._cache is None or self._key != key:
+            self._cache = self._render(size, dpr)
+            self._key = key
+        return self._cache
+
+    def paint(self, painter: QPainter, widget: QWidget) -> None:
+        painter.drawPixmap(0, 0, self.pixmap(widget.size(), widget.devicePixelRatioF()))
+
+    def _render(self, size: QSize, dpr: float) -> QPixmap:
+        w, h = max(1, size.width()), max(1, size.height())
+        pixmap = QPixmap(int(w * dpr), int(h * dpr))
+        pixmap.setDevicePixelRatio(dpr)
+        pixmap.fill(QColor(styles.BG))
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        diag = math.hypot(w, h)
+        for (color, alpha), ((fx, fy), fr) in zip(styles.BG_BLOBS, self._LAYOUT):
+            center = QPointF(w * fx, h * fy)
+            radius = diag * fr
+            grad = QRadialGradient(center, radius)
+            # плавное затухание без «ступенек»: несколько опорных точек
+            for pos, k in ((0.0, 1.0), (0.35, 0.62), (0.65, 0.24), (1.0, 0.0)):
+                c = QColor(color)
+                c.setAlphaF(alpha * k)
+                grad.setColorAt(pos, c)
+            painter.fillRect(QRectF(0, 0, w, h), QBrush(grad))
+        # лёгкая виньетка к низу — глубина и спокойный фон под строкой состояния
+        vignette = QLinearGradient(0, h * 0.55, 0, h)
+        vignette.setColorAt(0.0, QColor(0, 0, 0, 0))
+        vignette.setColorAt(1.0, QColor(0, 0, 0, 70))
+        painter.fillRect(QRectF(0, 0, w, h), QBrush(vignette))
+        painter.end()
+        return pixmap
+
+
+class GlassFrame(QFrame):
+    """
+    Стеклянная поверхность. Рисует сама (paintEvent), без QGraphicsBlurEffect,
+    поэтому текст и дочерние виджеты остаются идеально чёткими:
+      1) полупрозрачная тёмно-ледяная заливка — сквозь неё виден живой фон окна;
+      2) мягкий глянец (sheen) в верхней части: белый ~5% → 0;
+      3) рамка 1px с бликом: яркая по верхнему и левому краю (≈26% белого),
+         плавно гаснущая к нижнему и правому (≈5%).
+    variant: "card" — карточки; "sidebar" — парящая капсула меню;
+             "toast" — плотное матовое стекло с янтарным бликом.
+    """
+
+    _VARIANTS = {
+        "card": dict(fill=styles.GLASS_FILL, hi=styles.GLASS_EDGE_HI, lo=styles.GLASS_EDGE_LO,
+                     sheen=styles.GLASS_SHEEN, radius=styles.GLASS_RADIUS),
+        "sidebar": dict(fill=(16, 23, 40, 150), hi=(255, 255, 255, 70), lo=(255, 255, 255, 12),
+                        sheen=(255, 255, 255, 14), radius=styles.SIDEBAR_RADIUS),
+        "toast": dict(fill=styles.GLASS_FILL_DENSE, hi=(255, 206, 92, 190), lo=(245, 183, 0, 46),
+                      sheen=(255, 214, 120, 22), radius=16),
+    }
+
+    def __init__(self, parent: QWidget | None = None, *, variant: str = "card") -> None:
+        super().__init__(parent)
+        self.setProperty("card", True)  # для QSS: прозрачный фон, без рамки
+        spec = self._VARIANTS.get(variant, self._VARIANTS["card"])
+        self._fill = _rgba(spec["fill"])
+        self._edge_hi = _rgba(spec["hi"])
+        self._edge_lo = _rgba(spec["lo"])
+        self._sheen = _rgba(spec["sheen"])
+        self._radius = float(spec["radius"])
+        self._variant = variant
+
+    @property
+    def variant(self) -> str:
+        return self._variant
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        w, h = self.width(), self.height()
+        if w < 4 or h < 4:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(0.5, 0.5, w - 1.0, h - 1.0)  # полпикселя — чёткая 1px линия
+        radius = min(self._radius, h / 2, w / 2)
+        path = QPainterPath()
+        path.addRoundedRect(rect, radius, radius)
+
+        # 1) заливка
+        painter.fillPath(path, self._fill)
+
+        # 2) глянец сверху: верхняя треть, но не выше 110px (у высоких таблиц)
+        sheen_h = min(h / 3, 110.0)
+        sheen = QLinearGradient(0, 0, 0, sheen_h)
+        sheen.setColorAt(0.0, self._sheen)
+        sheen.setColorAt(1.0, QColor(self._sheen.red(), self._sheen.green(), self._sheen.blue(), 0))
+        painter.fillPath(path, QBrush(sheen))
+
+        # 3) рамка-блик. Градиент идёт сверху-слева вниз-вправо, но подобран так,
+        #    чтобы и у широкой низкой карточки весь верхний край оставался светлым:
+        #    t = 0.38·x/w + 0.62·y/h  (0 — верхний левый угол, 1 — нижний правый).
+        ax, ay = 0.38 / w, 0.62 / h
+        norm = ax * ax + ay * ay
+        edge = QLinearGradient(QPointF(0, 0), QPointF(ax / norm, ay / norm))
+        mid = QColor(self._edge_hi)
+        mid.setAlpha(int(self._edge_hi.alpha() * 0.42 + self._edge_lo.alpha() * 0.58))
+        edge.setColorAt(0.0, self._edge_hi)
+        edge.setColorAt(0.40, mid)
+        edge.setColorAt(1.0, self._edge_lo)
+        painter.strokePath(path, QPen(QBrush(edge), 1.0))
+        painter.end()
+
+
+PRIMARY_GLOW = "#2F7CF6"  # свечение главных кнопок (синий между акцентом и цианом)
+
+
+def make_card(parent: QWidget | None = None, *, variant: str = "card") -> GlassFrame:
+    """Стеклянная карточка — общий контейнер для блоков на всех вкладках."""
+    return GlassFrame(parent, variant=variant)
+
+
+def attach_glow(widget: QWidget, color: str, *, alpha: int = 120, blur: float = 22.0,
+                only_when_checked: bool = False) -> QGraphicsDropShadowEffect:
+    """
+    Мягкое свечение вокруг виджета (QGraphicsDropShadowEffect без смещения).
+    only_when_checked=True — светится только выбранная кнопка (меню, период, сегмент).
+    """
+    effect = QGraphicsDropShadowEffect(widget)
+    effect.setOffset(0, 0)
+    effect.setBlurRadius(blur)
+    glow = QColor(color)
+    glow.setAlpha(alpha)
+    effect.setColor(glow)
+    widget.setGraphicsEffect(effect)
+    if only_when_checked and isinstance(widget, QAbstractButton):
+        effect.setEnabled(widget.isChecked())
+        widget.toggled.connect(effect.setEnabled)
+    return effect
+
+
+class _RowHoverFilter(QObject):
+    """Отслеживает строку под курсором и просит таблицу перерисоваться."""
+
+    def __init__(self, table: QTableView) -> None:
+        super().__init__(table)
+        self._table = table
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        kind = event.type()
+        if kind == QEvent.Type.MouseMove:
+            row = self._table.rowAt(int(event.position().y()))
+            self._set_row(row)
+        elif kind == QEvent.Type.Leave:
+            self._set_row(-1)
+        return False
+
+    def _set_row(self, row: int) -> None:
+        if self._table.property("hoverRow") != row:
+            self._table.setProperty("hoverRow", row)
+            self._table.viewport().update()
+
+
+HOVER_ROW_COLOR = QColor(255, 255, 255, 15)  # rgba(255, 255, 255, 0.06)
+
+
+class HoverRowDelegate(QStyledItemDelegate):
+    """Обычный делегат + мягкая стеклянная подсветка всей строки под курсором."""
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
+        paint_row_hover(painter, option, index)
+        super().paint(painter, option, index)
+
+
+def paint_row_hover(painter: QPainter, option: QStyleOptionViewItem, index) -> None:
+    view = option.widget
+    if view is not None and view.property("hoverRow") == index.row():
+        painter.fillRect(option.rect, HOVER_ROW_COLOR)
+
+
+def make_scroll_transparent(scroll) -> None:
+    """Прокручиваемая страница не должна закрашивать живой фон окна."""
+    scroll.viewport().setAutoFillBackground(False)
+    body = scroll.widget()
+    if body is not None:
+        body.setAutoFillBackground(False)
+
+
+def style_glass_table(table: QTableView) -> None:
+    """
+    Таблица на стекле: прозрачный фон и подсветка строки при наведении.
+    Делегаты отдельных столбцов (BadgeDelegate) рисуют подсветку сами.
+    """
+    table.setProperty("hoverRow", -1)
+    table.setMouseTracking(True)
+    table.viewport().setAutoFillBackground(False)
+    table.setItemDelegate(HoverRowDelegate(table))
+    table.viewport().installEventFilter(_RowHoverFilter(table))
 
 
 def coin_color(symbol: str) -> str:
@@ -199,7 +431,7 @@ class ElidedLabel(QLabel):
         super().setText(elided)
 
 
-class SummaryCard(QFrame):
+class SummaryCard(GlassFrame):
     """
     Карточка сводки:
         ЗАГОЛОВОК              [+дельта]      ← delta_position="top"
@@ -210,7 +442,6 @@ class SummaryCard(QFrame):
 
     def __init__(self, title: str, parent: QWidget | None = None, *, delta_position: str = "top") -> None:
         super().__init__(parent)
-        self.setProperty("card", True)
         self.setMinimumWidth(0)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
 
@@ -243,7 +474,7 @@ class SummaryCard(QFrame):
             value_row.addWidget(self.value_label, 1)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(6)
         layout.addLayout(top)
         layout.addLayout(value_row)
@@ -339,7 +570,7 @@ class SortableItem(QTableWidgetItem):
         return mine < theirs
 
 
-class BadgeDelegate(QStyledItemDelegate):
+class BadgeDelegate(HoverRowDelegate):
     """
     Рисует текст ячейки «таблеткой» (BUY / SELL). Цвет берётся по ключу из
     item.data(Qt.UserRole), например {'buy': зелёный, 'sell': оранжевый}.
@@ -351,6 +582,7 @@ class BadgeDelegate(QStyledItemDelegate):
         self._colors = colors
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
+        paint_row_hover(painter, option, index)
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
         text, opt.text = opt.text, ""
@@ -362,16 +594,23 @@ class BadgeDelegate(QStyledItemDelegate):
         font.setBold(True)
         font.setPixelSize(11)
         width = QFontMetrics(font).horizontalAdvance(text) + 18
-        rect = QRectF(opt.rect.x() + 10, opt.rect.center().y() - 10.5, width, 22)
+        rect = QRectF(opt.rect.x() + 10.5, opt.rect.center().y() - 10.5, width, 22)
 
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         fill, border = QColor(color), QColor(color)
-        fill.setAlphaF(0.15)
-        border.setAlphaF(0.55)
+        fill.setAlphaF(0.16)    # неоновая стеклянная таблетка: мягкий фон,
+        border.setAlphaF(0.40)  # тонкая цветная обводка и яркий текст
         painter.setPen(QPen(border, 1))
         painter.setBrush(fill)
-        painter.drawRoundedRect(rect, 6, 6)
+        painter.drawRoundedRect(rect, 11, 11)
+        # блик по верхней кромке таблетки
+        sheen = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+        sheen.setColorAt(0.0, QColor(255, 255, 255, 30))
+        sheen.setColorAt(0.5, QColor(255, 255, 255, 0))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(sheen))
+        painter.drawRoundedRect(rect, 11, 11)
         painter.setPen(color)
         painter.setFont(font)
         painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
@@ -409,16 +648,16 @@ class Spinner(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = QRectF(2, 2, self.width() - 4, self.height() - 4)
-        painter.setPen(QPen(QColor(styles.BORDER_STRONG), 2.2))
+        painter.setPen(QPen(QColor(255, 255, 255, 30), 2.2))
         painter.drawEllipse(rect)
-        pen = QPen(QColor(styles.ACCENT), 2.2)
+        pen = QPen(QColor(styles.ACCENT_CYAN), 2.2)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
         painter.drawArc(rect, int(-self._angle * 16), 100 * 16)  # углы Qt — в 1/16 градуса
         painter.end()
 
 
-class Toast(QFrame):
+class Toast(GlassFrame):
     """
     Всплывающее уведомление в правом нижнем углу окна (поверх содержимого).
     Само скрывается через duration_ms; кнопка действия испускает action_clicked.
@@ -427,13 +666,13 @@ class Toast(QFrame):
     action_clicked = pyqtSignal()
 
     def __init__(self, parent: QWidget, *, action_text: str = "") -> None:
-        super().__init__(parent)
+        super().__init__(parent, variant="toast")  # плотное матовое стекло с янтарным бликом
         self.setObjectName("toast")
         self.setFixedWidth(380)
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(28)
-        shadow.setOffset(0, 6)
-        shadow.setColor(QColor(0, 0, 0, 160))
+        shadow = QGraphicsDropShadowEffect(self)  # тёплое свечение + глубина
+        shadow.setBlurRadius(36)
+        shadow.setOffset(0, 8)
+        shadow.setColor(QColor(0, 0, 0, 190))
         self.setGraphicsEffect(shadow)
 
         icon = QLabel("◆")
@@ -467,7 +706,7 @@ class Toast(QFrame):
             text.addLayout(row)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(16, 14, 10, 14)
+        layout.setContentsMargins(18, 16, 12, 16)
         layout.setSpacing(12)
         layout.addWidget(icon)
         layout.addLayout(text, 1)
@@ -481,16 +720,32 @@ class Toast(QFrame):
     def show_message(self, title: str, body_html: str, *, duration_ms: int = 12_000) -> None:
         self.title_label.setText(title)
         self.body_label.setText(body_html)
-        # Высота по переносу строк: стили QSS (шрифты) применяются при polish, поэтому сначала он.
+        self._fit_height()
+        self.show()
+        self.raise_()
+        # После показа раскладка знает реальную ширину подписей — уточняем высоту
+        # (иначе при первом показе длинный текст мог считаться одной строкой).
+        self._fit_height()
+        QTimer.singleShot(0, self._fit_height)
+        self._timer.start(duration_ms)
+
+    def _fit_height(self) -> None:
+        """Высота по переносу строк: стили QSS (шрифты) применяются при polish, поэтому сначала он."""
         for widget in (self, *self.findChildren(QWidget)):
             widget.ensurePolished()
         layout = self.layout()
         layout.invalidate()
-        self.setFixedHeight(max(layout.totalHeightForWidth(self.width()), layout.totalMinimumSize().height()))
+        layout.activate()
+        height = max(layout.totalHeightForWidth(self.width()), layout.totalMinimumSize().height())
+        # подстраховка: высота текста по фактической ширине подписи
+        body = self.body_label
+        if body.width() > 50:
+            extra = body.heightForWidth(body.width()) - body.height()
+            if extra > 0 and self.isVisible():
+                height = max(height, self.height() + extra)
+        if height != self.height():
+            self.setFixedHeight(height)
         self.reposition()
-        self.show()
-        self.raise_()
-        self._timer.start(duration_ms)
 
     def reposition(self) -> None:
         """Правый нижний угол родителя (над строкой состояния)."""

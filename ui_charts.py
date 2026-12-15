@@ -1,7 +1,10 @@
 """
-ui_charts.py — графики matplotlib, встроенные в PyQt6, в тёмной теме приложения.
+ui_charts.py — графики matplotlib, встроенные в PyQt6, в стиле «жидкого стекла».
 
-* ChartCanvas     — базовый холст: фон карточки, тёмные оси, сообщение «нет данных»;
+Фигура, оси и сам Qt-холст полностью прозрачные: график лежит прямо на
+стеклянной карточке. Линии со свечением (glow), заливка — мягкий градиент.
+
+* ChartCanvas     — базовый прозрачный холст, едва заметные оси, сообщение «нет данных»;
 * HoverTooltip    — подсказка при наведении (дата и значение ближайшей точки);
 * ValueChart      — накопительная стоимость портфеля + линия «вложено»;
 * PriceChart      — курс монеты: цвет по итогу периода, средняя цена и линии алертов;
@@ -19,11 +22,15 @@ from datetime import date, datetime
 from typing import Callable
 
 import matplotlib
+import numpy as np
 from matplotlib import dates as mdates
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+from matplotlib.colors import to_rgb
 from matplotlib.figure import Figure
+from matplotlib.patches import Wedge
 from matplotlib.ticker import FuncFormatter, MaxNLocator
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QPalette
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 import analytics as A
@@ -42,6 +49,14 @@ matplotlib.rcParams.update({
     "xtick.color": styles.TEXT_MUTED,
     "ytick.color": styles.TEXT_MUTED,
 })
+
+# Цвета «на стекле» (RGBA для matplotlib)
+FAINT = (1.0, 1.0, 1.0, styles.GRID_ALPHA)      # сетка и ось: белый 8%
+CROSSHAIR = (1.0, 1.0, 1.0, 0.28)               # вертикаль подсказки
+GLASS_DARK = "#0B1120"                          # обводка точек — «вырез» в стекле
+TIP_BOX = {"boxstyle": "round,pad=0.6", "fc": (0.06, 0.09, 0.16, 0.92), "ec": (1.0, 1.0, 1.0, 0.18),
+           "linewidth": 0.8}
+LABEL_BOX = {"boxstyle": "round,pad=0.28", "fc": (0.04, 0.06, 0.12, 0.72), "ec": "none"}
 
 RU_MONTHS = ("янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек")
 
@@ -103,14 +118,51 @@ def _month_label(x: float, _pos: int | None = None) -> str:
 
 
 def style_axes(ax) -> None:
-    """Тёмные оси: только нижняя граница, горизонтальная сетка, без засечек."""
-    ax.set_facecolor(styles.CARD)
+    """Прозрачные оси: только нижняя граница и горизонтальная сетка — белые 8%, без засечек."""
+    ax.set_facecolor("none")
     for side in ("top", "right", "left"):
         ax.spines[side].set_visible(False)
-    ax.spines["bottom"].set_color(styles.BORDER)
-    ax.grid(axis="y", color=styles.BORDER, linewidth=0.8)
+    ax.spines["bottom"].set_color(FAINT)
+    ax.grid(axis="y", color=FAINT, linewidth=0.8)
     ax.set_axisbelow(True)
     ax.tick_params(length=0, pad=6, labelsize=8.5)
+
+
+def glow_line(ax, xs, ys, color: str, *, linewidth: float = 2.0, label: str | None = None):
+    """
+    Линия со свечением: основная кривая + под ней та же кривая шире и полупрозрачнее
+    (linewidth 6, alpha 0.14) и совсем мягкий внешний ореол. Основная линия добавляется
+    первой — ax.get_lines()[0] остаётся самой кривой.
+    """
+    (line,) = ax.plot(xs, ys, color=color, linewidth=linewidth, label=label,
+                      solid_capstyle="round", solid_joinstyle="round", zorder=3)
+    ax.plot(xs, ys, color=color, linewidth=6, alpha=0.14, solid_capstyle="round", zorder=2.6)
+    ax.plot(xs, ys, color=color, linewidth=12, alpha=0.05, solid_capstyle="round", zorder=2.5)
+    return line
+
+
+def gradient_fill(ax, xs, ys, color: str, base: float, *, alpha_top: float = 0.30) -> None:
+    """
+    Плавная заливка под кривой: вертикальный градиент цвета линии (alpha_top → 0),
+    обрезанный по форме области под графиком.
+    """
+    area = ax.fill_between(xs, ys, base, color=color, alpha=0.0, linewidth=0)
+    xnum = mdates.date2num(xs) if not isinstance(xs[0], (int, float)) else xs
+    top = max(ys)
+    rgb = to_rgb(color)
+    ramp = np.zeros((256, 1, 4))
+    ramp[:, 0, :3] = rgb
+    ramp[:, 0, 3] = np.linspace(0.0, alpha_top, 256) ** 1.35 / alpha_top ** 0.35  # мягче у основания
+    image = ax.imshow(ramp, extent=(float(xnum[0]), float(xnum[-1]), base, top), origin="lower",
+                      aspect="auto", interpolation="bicubic", zorder=1.5)
+    image.set_clip_path(area.get_paths()[0], transform=ax.transData)
+
+
+def end_dot(ax, x, y, color: str) -> None:
+    """Последняя точка: светящийся ореол + яркая точка."""
+    # clip_on=False — точка на правом краю оси не обрезается пополам
+    ax.scatter([x], [y], s=150, color=color, alpha=0.16, linewidth=0, zorder=4, clip_on=False)
+    ax.scatter([x], [y], s=30, color=color, edgecolor=GLASS_DARK, linewidth=1.5, zorder=5, clip_on=False)
 
 
 class HoverTooltip:
@@ -121,13 +173,13 @@ class HoverTooltip:
 
     def __init__(self, ax, xs: list[float], ys: list[float], text_for: Callable[[int], str], color: str) -> None:
         self.ax, self.xs, self.ys, self.text_for = ax, xs, ys, text_for
-        self.vline = ax.axvline(xs[0], color=styles.BORDER_STRONG, linewidth=1, visible=False, zorder=3)
-        (self.dot,) = ax.plot([], [], "o", color=color, markersize=6, markeredgecolor=styles.CARD,
-                              zorder=5, visible=False)
+        self.vline = ax.axvline(xs[0], color=CROSSHAIR, linewidth=1, linestyle=(0, (2, 2)),
+                                visible=False, zorder=3)
+        (self.dot,) = ax.plot([], [], "o", color=color, markersize=7, markeredgecolor=GLASS_DARK,
+                              markeredgewidth=1.5, zorder=6, visible=False)
         self.tip = ax.annotate(
             "", xy=(0, 0), xytext=(12, 12), textcoords="offset points", fontsize=8.5, color=styles.TEXT,
-            bbox={"boxstyle": "round,pad=0.55", "fc": styles.CARD_ALT, "ec": styles.BORDER_STRONG},
-            zorder=6, visible=False,
+            bbox=TIP_BOX, zorder=7, visible=False,
         )
 
     def move(self, event) -> bool:
@@ -159,15 +211,31 @@ class HoverTooltip:
 
 class ChartCanvas(FigureCanvasQTAgg):
     def __init__(self, parent: QWidget | None = None) -> None:
-        figure = Figure(figsize=(3, 2), dpi=100, facecolor=styles.CARD, layout="constrained")
+        figure = Figure(figsize=(3, 2), dpi=100, facecolor="none", layout="constrained")
         super().__init__(figure)
         self.setParent(parent)
+        self._make_transparent()
         self.setMinimumSize(180, 160)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._hover: HoverTooltip | None = None
         self.mpl_connect("motion_notify_event", self._on_motion)
         self.mpl_connect("axes_leave_event", lambda _e: self._hide_tip())
         self.mpl_connect("figure_leave_event", lambda _e: self._hide_tip())
+
+    def _make_transparent(self) -> None:
+        """
+        Прозрачный Qt-холст. matplotlib по умолчанию делает его непрозрачным:
+        WA_OpaquePaintEvent + белая палитра (её цветом paintEvent стирает фон).
+        Снимаем оба — сквозь холст видно стекло карточки.
+        """
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, False)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAutoFillBackground(False)
+        palette = self.palette()
+        for role in (QPalette.ColorRole.Window, QPalette.ColorRole.Base):
+            palette.setColor(role, Qt.GlobalColor.transparent)
+        self.setPalette(palette)
+        self.setStyleSheet("background: transparent;")
 
     def reset(self) -> None:
         """Очистить фигуру перед новым рисунком."""
@@ -177,7 +245,7 @@ class ChartCanvas(FigureCanvasQTAgg):
     def show_message(self, text: str) -> None:
         self.reset()
         ax = self.figure.add_subplot()
-        ax.set_facecolor(styles.CARD)
+        ax.set_facecolor("none")
         ax.axis("off")
         ax.text(0.5, 0.5, text, ha="center", va="center", color=styles.TEXT_MUTED, fontsize=10)
         self.draw_idle()
@@ -216,14 +284,16 @@ class ValueChart(ChartCanvas):
         values = [p.value for p in points]
         basis = [p.cost_basis for p in points]
 
-        ax.fill_between(days, values, 0, color=styles.ACCENT, alpha=0.13, linewidth=0)
-        ax.plot(days, values, color=styles.ACCENT, linewidth=2, label="Стоимость", solid_capstyle="round")
-        ax.plot(days, basis, color=styles.TEXT_MUTED, linewidth=1.1, linestyle=(0, (4, 3)), label="Вложено")
-        ax.scatter([days[-1]], [values[-1]], s=30, color=styles.ACCENT, edgecolor=styles.CARD,
-                   linewidth=1.5, zorder=4)
-
         top = max(max(values), max(basis))
-        ax.set_ylim(0, top * 1.15 if top > 0 else 1)
+        y_top = top * 1.15 if top > 0 else 1
+        line_color = "#4F93FF"  # чуть светлее акцента — ярче светится на тёмном стекле
+        glow_line(ax, days, values, line_color, linewidth=2.2, label="Стоимость")
+        gradient_fill(ax, days, values, line_color, 0, alpha_top=0.32)
+        ax.plot(days, basis, color=styles.TEXT_MUTED, linewidth=1.1, linestyle=(0, (4, 3)), label="Вложено",
+                zorder=2.8)
+        end_dot(ax, days[-1], values[-1], line_color)
+
+        ax.set_ylim(0, y_top)
         ax.set_xlim(days[0], days[-1])
         ax.yaxis.set_major_locator(MaxNLocator(nbins=4))
         ax.yaxis.set_major_formatter(FuncFormatter(fmt_money_short))
@@ -239,7 +309,7 @@ class ValueChart(ChartCanvas):
             ax, [float(x) for x in mdates.date2num(days)], values,
             lambda i: (f"{points[i].day:%d.%m.%Y}\nСтоимость {fmt_money(points[i].value)}"
                        f"\nВложено {fmt_money(points[i].cost_basis)}"),
-            styles.ACCENT,
+            line_color,
         )
         self.draw_idle()
 
@@ -281,12 +351,14 @@ class PriceChart(ChartCanvas):
         ax.set_ylim(y_min, y_max)
         ax.set_xlim(xs[0], xs[-1])
 
-        ax.fill_between(xs, ys, y_min, color=color, alpha=0.12, linewidth=0)
-        ax.plot(xs, ys, color=color, linewidth=1.8, solid_capstyle="round")
-        ax.scatter([xs[-1]], [ys[-1]], s=28, color=color, edgecolor=styles.CARD, linewidth=1.5, zorder=4)
+        glow_line(ax, xs, ys, color, linewidth=1.9)
+        gradient_fill(ax, xs, ys, color, y_min, alpha_top=0.26)
+        end_dot(ax, xs[-1], ys[-1], color)
+        ax.set_ylim(y_min, y_max)   # imshow заливки не должен менять границы
+        ax.set_xlim(xs[0], xs[-1])
 
         across = ax.get_yaxis_transform()  # x — в долях оси, y — в данных
-        label_box = {"boxstyle": "round,pad=0.25", "fc": styles.CARD, "ec": "none", "alpha": 0.85}
+        label_box = LABEL_BOX
         if average is not None:
             ax.axhline(average, color=styles.TEXT_MUTED, linewidth=1, linestyle=(0, (1, 2.5)), zorder=2)
             ax.text(0.995, average, f"Средняя {fmt_price(average)}", transform=across, ha="right",
@@ -335,15 +407,25 @@ class AllocationChart(ChartCanvas):
             self.show_message("Нет открытых позиций")
             return
         ax = self.figure.add_subplot()
-        ax.set_facecolor(styles.CARD)
-        ax.pie(
-            [item.value for item in items],
-            colors=[coin_color(item.coin) for item in items],
-            startangle=90,
-            counterclock=False,
-            wedgeprops={"width": 0.30, "edgecolor": styles.CARD, "linewidth": 2.5},
-        )
+        ax.set_facecolor("none")
+        ax.axis("off")
         total = sum(item.value for item in items)
+        # Сегменты рисуем сами (Wedge) с настоящими прозрачными зазорами между ними:
+        # у прозрачного графика нельзя «разрезать» донут обводкой цвета фона.
+        ax.add_patch(Wedge((0, 0), 1.0, 0, 360, width=0.30, facecolor=(1, 1, 1, 0.04), linewidth=0))
+        angle = 90.0  # от 12 часов по часовой стрелке
+        for item in items:
+            span = 360.0 * item.value / total if total > 0 else 0.0
+            gap = min(1.1, span / 4)
+            color = coin_color(item.coin)
+            ax.add_patch(Wedge((0, 0), 1.0, angle - span + gap, angle - gap, width=0.30,
+                               facecolor=color, linewidth=0, zorder=2))
+            # блик по внешней кромке сегмента — «стеклянный» объём
+            ax.add_patch(Wedge((0, 0), 1.0, angle - span + gap, angle - gap, width=0.05,
+                               facecolor=(1, 1, 1, 0.18), linewidth=0, zorder=3))
+            angle -= span
+        ax.set_xlim(-1.08, 1.08)
+        ax.set_ylim(-1.08, 1.08)
         ax.text(0, 0.08, f"${total:,.0f}", ha="center", va="center", fontsize=13, fontweight="bold",
                 color=styles.TEXT)
         ax.text(0, -0.17, "всего", ha="center", va="center", fontsize=8.5, color=styles.TEXT_MUTED)
