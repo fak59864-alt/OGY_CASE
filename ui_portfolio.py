@@ -8,10 +8,11 @@ ui_portfolio.py — Окно 1 «Портфель».
 from __future__ import annotations
 
 import logging
+import sys
 from datetime import date
 from pathlib import Path
 
-from PyQt6.QtCore import QSize, QStandardPaths, Qt, QUrl
+from PyQt6.QtCore import QLocale, QSize, QStandardPaths, Qt, QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -49,6 +50,35 @@ from ui_common import (
 )
 
 log = logging.getLogger(__name__)
+
+
+def excel_csv_format() -> tuple[str, bool]:
+    """
+    Разделители CSV под региональные настройки, с которыми Excel открывает файл
+    двойным щелчком: (разделитель столбцов, десятичная запятая?).
+
+    Excel берёт «разделитель элементов списка» и «десятичный разделитель» из
+    настроек Windows. В русском формате это ';' и ',', в английском — ',' и '.'.
+    Если писать файл всегда в русском формате, Excel с английскими настройками
+    режет строки по запятым внутри чисел и заголовков.
+    """
+    list_sep = decimal = ""
+    if sys.platform == "win32":
+        try:
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\International") as key:
+                list_sep = str(winreg.QueryValueEx(key, "sList")[0])
+                decimal = str(winreg.QueryValueEx(key, "sDecimal")[0])
+        except OSError:
+            log.warning("Не удалось прочитать региональные настройки Windows", exc_info=True)
+    if len(decimal) != 1:
+        decimal = QLocale.system().decimalPoint() or ","
+    decimal_comma = decimal == ","
+    if len(list_sep) != 1 or list_sep in "\"\r\n":
+        list_sep = ";" if decimal_comma else ","
+    return list_sep, decimal_comma
+
 
 _RIGHT = Qt.AlignmentFlag.AlignRight
 _LEFT = Qt.AlignmentFlag.AlignLeft
@@ -325,7 +355,11 @@ class PortfolioPage(BasePage):
 
         quotes = self._prices.quotes if self._prices else {}
         try:
-            saved = A.export_report_csv(path, self._positions, A.trade_results(trades, quotes))
+            delimiter, decimal_comma = excel_csv_format()
+            saved = A.export_report_csv(
+                path, self._positions, A.trade_results(trades, quotes),
+                delimiter=delimiter, decimal_comma=decimal_comma,
+            )
         except OSError as exc:
             log.exception("Не удалось сохранить CSV")
             QMessageBox.critical(self, "Ошибка экспорта", f"Не удалось сохранить файл:\n{exc}")
